@@ -1,0 +1,44 @@
+[
+  {
+    "id": "A1234/26", "fir": "ZBPE", "affected": ["ZBAA"], "type": "NAV", "status": "H",
+    "valid_from": "2026-12-20T00:00:00+08:00", "valid_to": "2027-01-25T23:59:00+08:00",
+    "text_cn": "ZBAA ILS RWY 36L 进行设备维护，部分时段不可用，预计 2600-0200 每日。",
+    "text_en": "ILS RWY 36L U/S DAILY 2600-0200 FOR MAINTENANCE.",
+    "impact": "CAT II 运行标准可能上调", "severity": "medium"
+  },
+  {
+    "id": "A0987/26", "fir": "ZBPE", "affected": ["ZBAA"], "type": "TWY", "status": "H",
+    "valid_from": "2026-12-01T00:00:00+08:00", "valid_to": "2027-03-01T00:00:00+08:00",
+    "text_cn": "ZBAA B 滑行道中段道面施工，B 滑行道关闭。",
+    "text_en": "TWY B BTN TWY A4 AND A9 CLSD DUE TO WORK IN PROGRESS.",
+    "impact": "地面滑行时间增加，可能影响放行正常性", "severity": "low"
+  },
+  {
+    "id": "B0456/26", "fir": "ZSHA", "affected": ["ZSSS"], "type": "OBST", "status": "H",
+    "valid_from": "2026-12-24T00:00:00+08:00", "valid_to": "2027-02-24T00:00:00+08:00",
+    "text_cn": "ZSSS 进场航线 DCT-H18 段临时障碍物，高度 120m。",
+    "text_en": "TEMPORARY OBST ELEV 120M ALONG ARRIVAL ROUTE DCT-H18.",
+    "impact": "低能见度运行时应加强监控", "severity": "medium"
+  },
+  {
+    "id": "C0321/26", "fir": "ZGZU", "affected": ["ZGGG", "ZGSZ"], "type": "ATC", "status": "H",
+    "valid_from": "2026-12-10T00:00:00+08:00", "valid_to": "2027-01-10T00:00:00+08:00",
+    "text_cn": "ZGGG 02R 跑道鸟情活动，起降频次管制措施临时调整。",
+    "text_en": "BIRD ACTIVITY NEAR ZGGG RWY 02R, ATC PROCEDURES TEMPORARILY ADJUSTED.",
+    "impact": "流控概率增大", "severity": "low"
+  },
+  {
+    "id": "D0777/26", "fir": "ZPKM", "affected": ["ZPPP"], "type": "NAV", "status": "H",
+    "valid_from": "2026-12-24T00:00:00+08:00", "valid_to": "2027-01-05T00:00:00+08:00",
+    "text_cn": "ZPPP VOR/DME KMG 间歇性不可用，时段 2300-0100。",
+    "text_en": "VOR/DME KMG UNSERVICEABLE 2300-0100.",
+    "impact": "传统航路程序受限，建议核实 RNP 能力", "severity": "medium"
+  },
+  {
+    "id": "E0000/26", "fir": "ZBPE", "affected": ["ZBAA"], "type": "NAV", "status": "H",
+    "valid_from": "2026-01-01T00:00:00+08:00", "valid_to": "2026-06-01T00:00:00+08:00",
+    "text_cn": "（已过期示例）ZBAA 旧导航台改造通告，用于验证有效期过滤。",
+    "text_en": "EXPIRED SAMPLE NOTAM FOR VALIDITY FILTER TESTING.",
+    "impact": "已过期，不应进入筛查结果", "severity": "low"
+  }
+]

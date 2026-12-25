@@ -1,0 +1,46 @@
+[
+  {
+    "type": "B737-800", "name": "Boeing 737-800",
+    "mtow_kg": 79000, "mlw_kg": 66300, "mzf_kg": 62700,
+    "oew_kg": 41413, "max_fuel_kg": 20816, "fuel_capacity_l": 26020,
+    "taxi_kg": 110, "holding_flow_kg_h": 3200, "go_around_kg": 250,
+    "xwind_limit_kt": 30,
+    "pax": 189, "max_cargo_kg": 6400,
+    "cruise_speed_kt": 447, "fuel_flow_kg_h": 2600,
+    "takeoff_base_m": 1900, "landing_base_m": 1500,
+    "alt_penalty_per_1000ft": 0.10, "temp_penalty_per_10c": 0.08
+  },
+  {
+    "type": "A320-200", "name": "Airbus A320-200",
+    "mtow_kg": 78000, "mlw_kg": 67000, "mzf_kg": 64500,
+    "oew_kg": 42600, "max_fuel_kg": 19368, "fuel_capacity_l": 24210,
+    "taxi_kg": 105, "holding_flow_kg_h": 3000, "go_around_kg": 250,
+    "xwind_limit_kt": 30,
+    "pax": 180, "max_cargo_kg": 4700,
+    "cruise_speed_kt": 445, "fuel_flow_kg_h": 2500,
+    "takeoff_base_m": 1850, "landing_base_m": 1450,
+    "alt_penalty_per_1000ft": 0.11, "temp_penalty_per_10c": 0.09
+  },
+  {
+    "type": "A321neo", "name": "Airbus A321neo",
+    "mtow_kg": 97000, "mlw_kg": 80700, "mzf_kg": 77100,
+    "oew_kg": 53000, "max_fuel_kg": 26664, "fuel_capacity_l": 33330,
+    "taxi_kg": 130, "holding_flow_kg_h": 3300, "go_around_kg": 300,
+    "xwind_limit_kt": 30,
+    "pax": 220, "max_cargo_kg": 6000,
+    "cruise_speed_kt": 453, "fuel_flow_kg_h": 2700,
+    "takeoff_base_m": 2100, "landing_base_m": 1650,
+    "alt_penalty_per_1000ft": 0.12, "temp_penalty_per_10c": 0.09
+  },
+  {
+    "type": "B77W", "name": "Boeing 777-300ER",
+    "mtow_kg": 351500, "mlw_kg": 251300, "mzf_kg": 246000,
+    "oew_kg": 167800, "max_fuel_kg": 136944, "fuel_capacity_l": 171180,
+    "taxi_kg": 300, "holding_flow_kg_h": 9200, "go_around_kg": 800,
+    "xwind_limit_kt": 35,
+    "pax": 400, "max_cargo_kg": 30000,
+    "cruise_speed_kt": 488, "fuel_flow_kg_h": 7800,
+    "takeoff_base_m": 2600, "landing_base_m": 1800,
+    "alt_penalty_per_1000ft": 0.13, "temp_penalty_per_10c": 0.10
+  }
+]

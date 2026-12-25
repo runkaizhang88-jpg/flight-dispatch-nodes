@@ -1,0 +1,47 @@
+# -*- coding: utf-8 -*-
+"""集中配置：全部可用环境变量覆盖，便于部署与测试。
+
+最低标准与燃油政策参数对齐 CCAR-121 相关条款的**教学简化实现**，
+具体条款映射见 services/minima.py 与 nodes/fuel.py 文档字符串。
+"""
+import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+
+HOST = os.getenv("FD_HOST", "127.0.0.1")
+PORT = int(os.getenv("FD_PORT", "8000"))
+
+WEATHER_API_URL = os.getenv(
+    "FD_WEATHER_URL", "https://aviationweather.gov/api/data/metar")
+WEATHER_CACHE_TTL = int(os.getenv("FD_WEATHER_TTL", "300"))
+WEATHER_TIMEOUT = float(os.getenv("FD_WEATHER_TIMEOUT", "6"))
+
+# ---- 运行最低标准（分相，见 minima.py；均为能见度/云底替代值）----
+# 起飞最低（无起飞备降场时的演示值）
+DEP_VIS_M = int(os.getenv("FD_DEP_VIS", "550"))
+DEP_VIS_MED_M = int(os.getenv("FD_DEP_VIS_MED", "1500"))
+# 目的地进近（CAT I 参考 RVR 550；系统无 RVR 时以能见度替代并标注）
+DEST_VIS_M = int(os.getenv("FD_DEST_VIS", "550"))
+DEST_VIS_MED_M = int(os.getenv("FD_DEST_VIS_MED", "1500"))
+DEST_VIS_LOW_M = int(os.getenv("FD_DEST_VIS_LOW", "3000"))
+DEST_CEIL_FT = int(os.getenv("FD_DEST_CEIL", "200"))
+# 备降场最低 = 目的地进近最低 + 增量（121.643 教学简化：+400ft≈120m / +1600m）
+ALT_VIS_ADD_M = int(os.getenv("FD_ALT_VIS_ADD", "1600"))
+ALT_CEIL_ADD_FT = int(os.getenv("FD_ALT_CEIL_ADD", "400"))
+# 侧风限制软/硬限（机型可用 aircraft.xwind_limit_kt 覆盖硬限）
+XWIND_SOFT_KT = float(os.getenv("FD_XWIND_SOFT", "25"))
+XWIND_HARD_KT = float(os.getenv("FD_XWIND_HARD", "30"))
+
+# ---- 燃油政策参数（CCAR-121.657/663 教学简化）----
+CONTINGENCY_PCT = float(os.getenv("FD_CONTINGENCY_PCT", "10"))   # 航程油 10%
+CONTINGENCY_MIN_H = float(os.getenv("FD_CONTINGENCY_MIN_H", "0.25"))  # ≥15min 等待
+FINAL_RESERVE_H = float(os.getenv("FD_RESERVE_H", "0.5"))        # 30min 等待
+ALT_PHASE_FACTOR = float(os.getenv("FD_ALT_PHASE", "1.3"))       # 备降相(复飞/爬/下/进近)
+ALTERNATE_DETOUR = float(os.getenv("FD_ALT_DETOUR", "1.05"))
+
+# 放行单抬头（121.696 要素之一）
+OPERATOR = os.getenv("FD_OPERATOR", "DEMO OPS（教学演示运行）")
+
+WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))
+FRONTEND_DIR = BASE_DIR / "frontend"

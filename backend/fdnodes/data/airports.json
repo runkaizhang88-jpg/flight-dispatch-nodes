@@ -1,0 +1,69 @@
+[
+  {
+    "icao": "ZBAA", "iata": "PEK", "name": "北京首都国际机场",
+    "lat": 40.0801, "lon": 116.5846, "elevation_ft": 116,
+    "runways": [
+      {"name": "36L/18R", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
+      {"name": "36R/18L", "length_m": 3400, "surface": "沥青", "ils": "CAT II"},
+      {"name": "01/19", "length_m": 3200, "surface": "沥青", "ils": "CAT I"}
+    ]
+  },
+  {
+    "icao": "ZBAD", "iata": "PKX", "name": "北京大兴国际机场",
+    "lat": 39.509, "lon": 116.4105, "elevation_ft": 113,
+    "runways": [
+      {"name": "01L/19R", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
+      {"name": "01R/19L", "length_m": 3400, "surface": "沥青", "ils": "CAT II"}
+    ]
+  },
+  {
+    "icao": "ZSPD", "iata": "PVG", "name": "上海浦东国际机场",
+    "lat": 31.1443, "lon": 121.8083, "elevation_ft": 13,
+    "runways": [
+      {"name": "16L/34R", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
+      {"name": "16R/34L", "length_m": 3800, "surface": "沥青", "ils": "CAT II"}
+    ]
+  },
+  {
+    "icao": "ZSSS", "iata": "SHA", "name": "上海虹桥国际机场",
+    "lat": 31.1979, "lon": 121.3363, "elevation_ft": 10,
+    "runways": [
+      {"name": "34L/16R", "length_m": 3300, "surface": "沥青", "ils": "CAT II"},
+      {"name": "34R/16L", "length_m": 3300, "surface": "沥青", "ils": "CAT II"},
+      {"name": "10/28", "length_m": 3300, "surface": "沥青", "ils": "CAT I"}
+    ]
+  },
+  {
+    "icao": "ZGSZ", "iata": "SZX", "name": "深圳宝安国际机场",
+    "lat": 22.6393, "lon": 113.8107, "elevation_ft": 13,
+    "runways": [
+      {"name": "15/33", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
+      {"name": "16/34", "length_m": 2500, "surface": "沥青", "ils": "CAT I"}
+    ]
+  },
+  {
+    "icao": "ZGGG", "iata": "CAN", "name": "广州白云国际机场",
+    "lat": 23.3924, "lon": 113.2988, "elevation_ft": 14,
+    "runways": [
+      {"name": "02L/20R", "length_m": 3600, "surface": "沥青", "ils": "CAT II"},
+      {"name": "02R/20L", "length_m": 3600, "surface": "沥青", "ils": "CAT II"},
+      {"name": "01/19", "length_m": 3300, "surface": "沥青", "ils": "CAT I"}
+    ]
+  },
+  {
+    "icao": "ZUUU", "iata": "CTU", "name": "成都双流国际机场",
+    "lat": 30.5785, "lon": 103.9471, "elevation_ft": 1620,
+    "runways": [
+      {"name": "01/19", "length_m": 3600, "surface": "沥青", "ils": "CAT I"},
+      {"name": "02L/20R", "length_m": 3600, "surface": "沥青", "ils": "CAT II"}
+    ]
+  },
+  {
+    "icao": "ZPPP", "iata": "KMG", "name": "昆明长水国际机场",
+    "lat": 25.1019, "lon": 102.9292, "elevation_ft": 6900,
+    "runways": [
+      {"name": "03/21", "length_m": 4000, "surface": "沥青", "ils": "CAT I"},
+      {"name": "03L/21R", "length_m": 4000, "surface": "沥青", "ils": "CAT I"}
+    ]
+  }
+]

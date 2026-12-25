@@ -1,0 +1,65 @@
+[
+  {
+    "dep": "ZBAA", "arr": "ZSSS", "distance_nm": 616,
+    "cruise_fl": 330, "cruise_alt_m": 10060,
+    "bearing_note": "航向约155°(东行)配奇数层",
+    "segments": ["A461", "A575", "H17", "H18"],
+    "alternates_dest": ["ZSPD"]
+  },
+  {
+    "dep": "ZSSS", "arr": "ZBAA", "distance_nm": 616,
+    "cruise_fl": 340, "cruise_alt_m": 10360,
+    "bearing_note": "航向约335°(西行)配偶数层",
+    "segments": ["H18", "H17", "G202", "G326"],
+    "alternates_dest": ["ZBAD"]
+  },
+  {
+    "dep": "ZBAA", "arr": "ZGGG", "distance_nm": 1077,
+    "cruise_fl": 360, "cruise_alt_m": 10970,
+    "bearing_note": "航向约197°(西行)配偶数层",
+    "segments": ["A471", "G212", "H13", "A586"],
+    "alternates_dest": ["ZGSZ"]
+  },
+  {
+    "dep": "ZGGG", "arr": "ZBAA", "distance_nm": 1077,
+    "cruise_fl": 350, "cruise_alt_m": 10670,
+    "bearing_note": "航向约8.7°(东行)配奇数层",
+    "segments": ["A593", "H13", "G212", "A471"],
+    "alternates_dest": ["ZBAD"]
+  },
+  {
+    "dep": "ZBAA", "arr": "ZGSZ", "distance_nm": 1120,
+    "cruise_fl": 360, "cruise_alt_m": 10970,
+    "bearing_note": "航向约202°(西行)配偶数层",
+    "segments": ["A471", "G212", "H12", "B208"],
+    "alternates_dest": ["ZGGG"]
+  },
+  {
+    "dep": "ZSSS", "arr": "ZGGG", "distance_nm": 673,
+    "cruise_fl": 340, "cruise_alt_m": 10360,
+    "bearing_note": "航向约226°(西行)配偶数层",
+    "segments": ["H18", "A575", "H13", "A477"],
+    "alternates_dest": ["ZGSZ"]
+  },
+  {
+    "dep": "ZGGG", "arr": "ZPPP", "distance_nm": 611,
+    "cruise_fl": 340, "cruise_alt_m": 10360,
+    "bearing_note": "航向约258°(西行)配偶数层",
+    "segments": ["A477", "H24", "B330", "W82"],
+    "alternates_dest": ["ZUUU"]
+  },
+  {
+    "dep": "ZPPP", "arr": "ZBAA", "distance_nm": 1199,
+    "cruise_fl": 350, "cruise_alt_m": 10670,
+    "bearing_note": "航向约34°(东行)配奇数层",
+    "segments": ["W82", "B330", "H24", "G212", "A471"],
+    "alternates_dest": ["ZBAD"]
+  },
+  {
+    "dep": "ZGSZ", "arr": "ZSSS", "distance_nm": 692,
+    "cruise_fl": 350, "cruise_alt_m": 10670,
+    "bearing_note": "航向约36.5°(东行)配奇数层",
+    "segments": ["B208", "H12", "A593", "H18"],
+    "alternates_dest": ["ZSPD"]
+  }
+]

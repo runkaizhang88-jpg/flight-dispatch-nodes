@@ -1,0 +1,160 @@
+# -*- coding: utf-8 -*-
+"""放行决策节点：汇总全链路结构化告警 + 生成可审计放行单。
+
+v1.2.0 审查修复（对照 121.696 放行单要素）：
+  · 报告补齐：公司、机型/登记号、航班日期、机组、起降场/备降场/航路、
+    运行类型、起飞最低油量、随附 METAR/TAF 原文与观测时刻；
+  · generated_at 标注 UTC（Z 后缀）；
+  · provenance 修正：未连接气象节点时不再误报"全部气象为实况"。
+"""
+from datetime import datetime, timezone
+
+from .. import config
+from ..engine.registry import NodeDef, Socket, Widget, register
+
+SOURCE_CHECK = {
+    "weather": "气象标准",
+    "fuel": "燃油裕度",
+    "weights": "重量限制",
+    "analysis": "跑道性能",
+}
+
+
+def _norm(w):
+    if isinstance(w, str):
+        return {"text": w, "severity": "low"}
+    if isinstance(w, dict):
+        return {"text": w.get("text", str(w)),
+                "severity": w.get("severity", "low")}
+    return {"text": str(w), "severity": "low"}
+
+
+def exec_release(ctx, inputs, params):
+    warnings, notam_sevs, sources = [], [], {}
+    by_source = {k: [] for k in list(SOURCE_CHECK) + ["notams"]}
+
+    flight = inputs.get("flight") or {}
+    f_in = inputs.get("fuel_plan") or inputs.get("fuel") or {}
+    plan = f_in.get("fuel", f_in) if isinstance(f_in, dict) else (f_in or {})
+    wx_full = inputs.get("wx_full") or {}
+    weather_dict = wx_full.get("weather", wx_full) if isinstance(wx_full, dict) else {}
+    r_in = inputs.get("route") or {}
+    route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
+
+    for key, val in (inputs or {}).items():
+        if key in ("flight", "wx_full"):
+            continue
+        if key == "notams" and isinstance(val, list):
+            notam_sevs = [n.get("severity", "low") for n in val
+                          if isinstance(n, dict)]
+            continue
+        if isinstance(val, dict):
+            if val.get("sources"):
+                sources.update(val["sources"])
+            ws = val.get("warnings")
+            if isinstance(ws, list):
+                ws = [_norm(w) for w in ws]
+                warnings += ws
+                by_source.setdefault(key, []).extend(ws)
+        elif isinstance(val, list):
+            ws = [_norm(w) for w in val]
+            warnings += ws
+            by_source.setdefault(key, []).extend(ws)
+
+    strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
+    highs = [w for w in warnings if w["severity"] == "high"]
+    mediums = [w for w in warnings if w["severity"] == "medium"]
+    notam_bad = any(s in ("high", "medium") for s in notam_sevs)
+
+    if highs:
+        decision, label = "NO-GO", "禁止放行（存在 high 级告警）"
+    elif strict and warnings:
+        decision, label = "NO-GO", "禁止放行（严格模式：存在任何告警）"
+    elif mediums or notam_bad:
+        decision, label = "CAUTION", "谨慎放行（附告警清单）"
+    else:
+        decision, label = "GO", "正常放行"
+
+    def _status(key):
+        ws = by_source.get(key, [])
+        if any(w.get("severity") == "high" for w in ws):
+            return "FAIL"
+        if any(w.get("severity") == "medium" for w in ws):
+            return "CHECK"
+        return "PASS"
+
+    checklist = [
+        {"item": "航路可行性", "status": "PASS" if route else "MISSING"},
+        {"item": "气象标准", "status": _status("weather")},
+        {"item": "NOTAM 影响", "status": "CHECK" if notam_bad else "PASS"},
+        {"item": "燃油裕度", "status": _status("fuel")},
+        {"item": "重量限制", "status": _status("weights")},
+        {"item": "跑道性能", "status": _status("analysis")},
+    ]
+
+    # ---- 121.696 放行单要素 ----
+    ac = flight.get("aircraft") or {}
+    attachments = {}
+    for icao, m in (weather_dict or {}).items():
+        attachments[icao] = {"raw": m.get("raw"), "obs_time": m.get("obs_time"),
+                             "source": m.get("source")}
+
+    if sources:
+        sim = [k for k, v in sources.items() if v == "simulated"]
+        prov_note = (f"其中 {len(sim)} 个机场为模拟气象: {', '.join(sim)}"
+                     if sim else "全部气象为实况数据")
+    else:
+        prov_note = "未连接气象节点，无数据来源可溯源"
+
+    report = {
+        "decision": decision, "label": label,
+        "checklist": checklist,
+        "warnings": warnings,
+        "release_record": {
+            "operator": config.OPERATOR,
+            "flight_no": flight.get("callsign"),
+            "aircraft_type": ac.get("type"),
+            "registration": flight.get("reg") or "（未提供）",
+            "crew": flight.get("crew") or "（未提供）",
+            "operation_type": "IFR",
+            "flight_date": flight.get("flight_date"),
+            "departure": flight.get("dep", {}).get("icao") if flight.get("dep") else None,
+            "destination": flight.get("dest", {}).get("icao") if flight.get("dest") else None,
+            "alternate": (flight.get("alternate")
+                          or route.get("alternates_dest", [None])[0] if route
+                          else flight.get("alternate")),
+            "route": {"segments": route.get("segments"),
+                      "distance_nm": route.get("distance_nm"),
+                      "cruise_fl": route.get("cruise_fl"),
+                      "cruise_alt_m": route.get("cruise_alt_m")},
+            "takeoff_min_fuel_kg": plan.get("total_kg"),
+            "fuel_breakdown": {k: plan.get(k) for k in
+                               ("taxi_kg", "trip_kg", "contingency_kg",
+                                "alternate_kg", "final_reserve_kg", "ops_kg")},
+            "weather_attachments": attachments,
+        },
+        "provenance": {"data_sources": sources or None, "note": prov_note},
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "note": "教学演示系统：真实放行须由持照签派员按 CCAR-121 执行，本结果仅供参考",
+    }
+    return {"report": report,
+            "logs": [f"放行决策: {decision}（{len(highs)} high / "
+                     f"{len(mediums)} medium），{len(warnings)} 条告警"]}
+
+
+register(NodeDef(
+    type="release_node", title="放行决策", category="决策",
+    description="结构化告警→GO/CAUTION/NO-GO；生成含 121.696 要素的可审计放行单",
+    inputs=[Socket("route", "航路信息", "any"),
+            Socket("weather", "气象+告警", "any"),
+            Socket("notams", "NOTAM", "any"),
+            Socket("fuel", "燃油告警", "any"),
+            Socket("fuel_plan", "燃油计划", "any"),
+            Socket("weights", "重量数据", "any"),
+            Socket("analysis", "跑道分析", "any"),
+            Socket("flight", "航班信息", "any"),
+            Socket("wx_full", "气象报告(完整)", "any")],
+    outputs=[Socket("report", "放行报告", "report")],
+    widgets=[Widget("strict", "严格模式(任一告警即 NO-GO)", "select", "否", ["否", "是"])],
+    execute=exec_release,
+))

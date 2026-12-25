@@ -1,0 +1,25 @@
+{
+  "name": "监控示例-飞行中动态监控",
+  "nodes": [
+    { "id": "f1", "type": "flight_input", "x": 20, "y": 60, "params": { "callsign": "CES2131", "dep": "ZBAA", "dest": "ZSSS", "aircraft": "B737-800", "pax": 160, "cargo_kg": 800, "alternate": "" } },
+    { "id": "r1", "type": "route_plan", "x": 300, "y": 40, "params": {} },
+    { "id": "w1", "type": "weather_node", "x": 300, "y": 180, "params": {} },
+    { "id": "fu", "type": "fuel_node", "x": 600, "y": 60, "params": {} },
+    { "id": "fw", "type": "flight_watch", "x": 600, "y": 260, "params": { "elapsed_min": 60 } },
+    { "id": "dv", "type": "divert_decision", "x": 900, "y": 180, "params": {} }
+  ],
+  "edges": [
+    { "from": "f1", "from_socket": "flight", "to": "r1", "to_socket": "flight" },
+    { "from": "f1", "from_socket": "flight", "to": "w1", "to_socket": "flight" },
+    { "from": "f1", "from_socket": "flight", "to": "fu", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "fu", "to_socket": "route" },
+    { "from": "w1", "from_socket": "weather", "to": "fu", "to_socket": "weather" },
+    { "from": "f1", "from_socket": "flight", "to": "fw", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "fw", "to_socket": "route" },
+    { "from": "fu", "from_socket": "fuel", "to": "fw", "to_socket": "fuel" },
+    { "from": "w1", "from_socket": "weather", "to": "fw", "to_socket": "weather" },
+    { "from": "fw", "from_socket": "watch", "to": "dv", "to_socket": "watch" },
+    { "from": "f1", "from_socket": "flight", "to": "dv", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "dv", "to_socket": "route" }
+  ]
+}

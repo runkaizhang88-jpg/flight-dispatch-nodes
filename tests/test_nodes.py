@@ -1,0 +1,263 @@
+# -*- coding: utf-8 -*-
+"""节点计算逻辑单元测试：METAR 解析、风分量、全链路决策、对抗场景。"""
+import pytest
+
+from fdnodes import nodes  # noqa: F401
+from fdnodes.engine.graph import ExecutionContext, WorkflowGraph
+from fdnodes.nodes.flight import haversine_nm
+from fdnodes.services.weather import (crosswind_component, headwind_component,
+                                      parse_metar, simulate_metar, translate_wx)
+
+SAMPLE = "ZBAA 250300Z 32013G19MPS CAVOK M05/M24 Q1041 NOSIG"
+
+
+def test_parse_metar_basic():
+    p = parse_metar(SAMPLE)
+    assert p["wind_dir"] == 320
+    assert p["wind_gust_kt"] == pytest.approx(21.9, abs=0.5)   # 19mps × 1.151
+    assert p["cavok"] is True
+    assert p["visibility_m"] == 10000      # CAVOK 应给出 ≥10km
+    assert p["temp_c"] == -5
+    assert p["qnh_hpa"] == 1041
+
+
+def test_parse_metar_cloud_base_x100():
+    p = parse_metar("ZSSS 250300Z 33009MPS 1200 FG BKN008 08/M00 Q1029 NOSIG")
+    assert p["visibility_m"] == 1200
+    assert any("雾" in w for w in p["wx"])
+    bkn = [c for c in p["clouds"] if "多云" in c["cover"]][0]
+    assert bkn["base_ft"] == 800           # BKN008 = 800ft，不是 8ft
+
+
+def test_parse_metar_a_group_hpa():
+    p = parse_metar("KMEM 250300Z 33008KT 10SM FEW040 08/M00 A3001")
+    assert p["qnh_hpa"] == pytest.approx(1016.3, abs=0.5)   # 30.01 inHg
+    assert p["visibility_m"] == 16090      # 10SM
+
+
+def test_parse_metar_three_digit_visibility_and_shower():
+    p = parse_metar("ZSSS 250300Z 30010KT 800 -SHRA BKN010 10/09 Q1005 NOSIG")
+    assert p["visibility_m"] == 800
+    assert any("雨" in w and "阵性" in w for w in p["wx"])
+
+
+def test_translate_wx_shra():
+    assert translate_wx("-SHRA") == "弱阵性雨"
+
+
+def test_headwind_crosswind():
+    assert headwind_component(360, 20, 360) == pytest.approx(20.0, abs=0.1)
+    assert headwind_component(180, 20, 360) == pytest.approx(-20.0, abs=0.1)
+    assert crosswind_component(270, 20, 360) == pytest.approx(20.0, abs=0.1)
+
+
+def test_haversine_known_distance():
+    ap = {a["icao"]: a for a in ExecutionContext().data.airports()}
+    d = haversine_nm(ap["ZBAA"], ap["ZSSS"])
+    assert 575 <= d <= 588                 # 大圆距离约 581 NM
+
+
+def test_simulate_metar_deterministic():
+    assert simulate_metar("ZBAA") == simulate_metar("ZBAA")
+
+
+def _chain_graph(pax=150):
+    return WorkflowGraph(
+        nodes=[
+            {"id": "f", "type": "flight_input",
+             "params": {"callsign": "TEST1", "dep": "ZBAA", "dest": "ZSSS",
+                        "aircraft": "B737-800", "pax": pax, "cargo_kg": 500,
+                        "alternate": ""}},
+            {"id": "r", "type": "route_plan", "params": {}},
+            {"id": "w", "type": "weather_node", "params": {}},
+            {"id": "fu", "type": "fuel_node", "params": {}},
+            {"id": "wb", "type": "weight_balance", "params": {}},
+            {"id": "ra", "type": "runway_analysis", "params": {}},
+            {"id": "rl", "type": "release_node", "params": {}},
+        ],
+        edges=[
+            {"from": "f", "from_socket": "flight", "to": "r", "to_socket": "flight"},
+            {"from": "f", "from_socket": "flight", "to": "w", "to_socket": "flight"},
+            {"from": "r", "from_socket": "route", "to": "w", "to_socket": "route"},
+            {"from": "f", "from_socket": "flight", "to": "fu", "to_socket": "flight"},
+            {"from": "r", "from_socket": "route", "to": "fu", "to_socket": "route"},
+            {"from": "w", "from_socket": "weather", "to": "fu", "to_socket": "weather"},
+            {"from": "f", "from_socket": "flight", "to": "wb", "to_socket": "flight"},
+            {"from": "fu", "from_socket": "fuel", "to": "wb", "to_socket": "fuel"},
+            {"from": "f", "from_socket": "flight", "to": "ra", "to_socket": "flight"},
+            {"from": "w", "from_socket": "weather", "to": "ra", "to_socket": "weather"},
+            {"from": "wb", "from_socket": "weights", "to": "ra", "to_socket": "weights"},
+            {"from": "r", "from_socket": "route", "to": "rl", "to_socket": "route"},
+            {"from": "w", "from_socket": "warnings", "to": "rl", "to_socket": "weather"},
+            {"from": "fu", "from_socket": "warnings", "to": "rl", "to_socket": "fuel"},
+            {"from": "fu", "from_socket": "fuel", "to": "rl", "to_socket": "fuel_plan"},
+            {"from": "wb", "from_socket": "warnings", "to": "rl", "to_socket": "weights"},
+            {"from": "ra", "from_socket": "warnings", "to": "rl", "to_socket": "analysis"},
+            {"from": "f", "from_socket": "flight", "to": "rl", "to_socket": "flight"},
+            {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
+        ])
+
+
+def test_full_chain_produces_decision(monkeypatch):
+    """正常气象 + 正常载荷 → 链路跑通并产出决策。"""
+    import fdnodes.nodes.flight as flight_mod
+
+    def fake_fetch(icao):
+        raw = "ZBAA 250300Z 32005KT 9999 FEW040 00/M10 Q1020 NOSIG"
+        return {"raw": raw, "source": "simulated",
+                "obs_time": "2026-01-01T00:00:00Z",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(flight_mod, "fetch_many",
+                        lambda icaos: {i: fake_fetch(i) for i in icaos})
+    monkeypatch.setattr(flight_mod, "fetch_taf", lambda icao: None)
+    r = _chain_graph().run(ExecutionContext())
+    assert r["ok"], r["errors"]
+    report = r["results"]["rl"]["outputs"]["report"]
+    assert report["decision"] in ("GO", "CAUTION", "NO-GO")
+    assert len(report["checklist"]) == 6
+
+
+def test_adversarial_scenario_forces_no_go(monkeypatch):
+    """500 旅客(超MTOW/MZFW) + 800m + 雷暴 + 阵风 → 必须 NO-GO 且告警进入报告。"""
+    import fdnodes.nodes.flight as flight_mod
+
+    def bad_fetch(icao):
+        raw = f"{icao} 250300Z 27035G45KT 0800 +TSRA BKN008 15/M14 Q995 NOSIG"
+        return {"raw": raw, "source": "simulated",
+                "obs_time": "2026-01-01T00:00:00Z",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(flight_mod, "fetch_many",
+                        lambda icaos: {i: bad_fetch(i) for i in icaos})
+    monkeypatch.setattr(flight_mod, "fetch_taf", lambda icao: None)
+    r = _chain_graph(pax=500).run(ExecutionContext())
+    assert r["ok"], r["errors"]
+    report = r["results"]["rl"]["outputs"]["report"]
+    assert report["decision"] == "NO-GO"
+    assert len(report["warnings"]) > 0          # 告警确实进入了放行报告
+    assert any(w["severity"] == "high" for w in report["warnings"])
+    assert r["results"]["rl"]["outputs"]["report"]["checklist"]
+    # 重量限制项必须 FAIL（超 MTOW/MZFW）
+    weight_item = [c for c in report["checklist"] if c["item"] == "重量限制"][0]
+    assert weight_item["status"] == "FAIL"
+    # 121.696 放行单要素
+    rec = report["release_record"]
+    assert rec["operator"] and rec["operation_type"] == "IFR"
+    assert rec["weather_attachments"]          # 随附 METAR 原文
+
+
+def test_metar_tempo_not_merged_into_current(monkeypatch):
+    """TEMPO 组不再并入主导实况：20h 后的低能见度/雷暴不应判当前 high。"""
+    from fdnodes.services.weather import parse_metar, taf_window_assess, parse_taf
+    p = parse_metar("ZBAA 250300Z 30008KT 9999 FEW030 TEMPO 2000 TSRA BKN010")
+    assert p["visibility_m"] == 10000
+    assert p["wx"] == []                      # 当前无雷暴/低能见度
+    assert p["tempo"] and p["tempo"][0]["vis"] == 2000
+    assert any("雷暴" in w for w in p["tempo"][0]["wx"])
+
+    # TAF 窗口：雷暴在窗口外 → 不触发；窗口内 → 触发
+    raw = ("ZSSS 250230Z 250300 251200 33005MPS 9999 FEW030 "
+           "TEMPO 2504000800 TSRA FM250800 33006MPS 9999 NOSIG")
+    taf = parse_taf(raw)
+    import datetime as _dt
+    today = _dt.datetime.now(_dt.timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    wA = taf_window_assess(taf, today + _dt.timedelta(hours=3),
+                           today + _dt.timedelta(hours=6))
+    wB = taf_window_assess(taf, today + _dt.timedelta(hours=9),
+                           today + _dt.timedelta(hours=10))
+    # 雷暴在 TEMPO 子组：窗口覆盖则触发，窗口外（FM 后段）不触发
+    assert wA["has_ts"] is True and wA["worst_visibility_m"] == 800
+    assert wB["has_ts"] is False and wB["worst_visibility_m"] == 10000
+
+
+def test_fzra_contaminated_and_rvr_vv():
+    from fdnodes.services.weather import parse_metar, surface_state, translate_wx
+    assert translate_wx("FZRA") == "冻雨"
+    p = parse_metar("ZBAA 250300Z 30010KT 0800 -FZRA BKN008 "
+                    "R36L/0700 VV008 M05/M08 Q1005 NOSIG")
+    assert surface_state(p) == "contaminated"
+    assert p["rvr"].get("36L") == 700
+    assert p["vertical_visibility_ft"] == 800
+
+
+def test_simulate_metar_time_group_valid():
+    import re
+    from fdnodes.services.weather import simulate_metar
+    s = simulate_metar("ZBAA")
+    assert re.search(r"\d{6}Z", s)            # 合法 DDHHMMZ
+
+
+def test_fuel_policy_floors(monkeypatch):
+    """应急油 ≥ 10% 航程 且 ≥ 15min 等待；备降含复飞油；储备按型别流量。"""
+    from fdnodes.engine.graph import ExecutionContext, WorkflowGraph
+    import fdnodes.nodes.flight as flight_mod
+
+    def fake_fetch(icao):
+        raw = "ZBAA 250300Z 32005KT 9999 FEW040 00/M10 Q1020 NOSIG"
+        return {"raw": raw, "source": "simulated", "obs_time": "x",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(flight_mod, "fetch_many",
+                        lambda icaos: {i: fake_fetch(i) for i in icaos})
+    monkeypatch.setattr(flight_mod, "fetch_taf", lambda icao: None)
+    r = _chain_graph().run(ExecutionContext())
+    assert r["ok"], r["errors"]
+    plan = r["results"]["fu"]["outputs"]["fuel"]
+    assert plan["contingency_kg"] >= 0.10 * plan["trip_kg"] - 1
+    assert plan["contingency_kg"] >= 0.25 * 3200 - 1      # 15min×型别等待流量
+    assert plan["alternate_kg"] > 0 and plan["alternate_icao"]
+    assert plan["final_reserve_kg"] == 0.5 * 3200
+
+
+def test_performance_not_degraded_with_weather(monkeypatch):
+    """接好气象/载重后不得再退化为标准日+MTOW/MLW 空转。"""
+    from fdnodes.engine.graph import ExecutionContext
+    import fdnodes.nodes.flight as flight_mod
+
+    def fake_fetch(icao):
+        raw = f"{icao} 250300Z 27012G28KT 3000 -RA BKN010 10/08 Q1002 NOSIG"
+        return {"raw": raw, "source": "simulated", "obs_time": "x",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(flight_mod, "fetch_many",
+                        lambda icaos: {i: fake_fetch(i) for i in icaos})
+    monkeypatch.setattr(flight_mod, "fetch_taf", lambda icao: None)
+    r = _chain_graph().run(ExecutionContext())
+    assert r["ok"], r["errors"]
+    an = r["results"]["ra"]["outputs"]["analysis"]
+    wt = r["results"]["wb"]["outputs"]["weights"]
+    assert an["degraded"] is False
+    assert an["tow_kg"] == wt["tow_kg"] != 79000   # 不再默认 MTOW
+    assert an["surface_state"] == "wet"
+    assert an["pressure_altitude_ft"] != 116       # QNH 参与了压力高度
+
+
+def test_divert_uses_current_position(monkeypatch):
+    """改航需油按当前位置→备降场计算，而非目的地→备降场。"""
+    from fdnodes.engine.graph import ExecutionContext
+    from fdnodes.nodes.monitor import exec_divert
+    import fdnodes.nodes.monitor as monitor_mod
+
+    def fake_fetch(icao):
+        raw = "ZGGG 250300Z 30005KT 9999 FEW030 20/15 Q1010 NOSIG"
+        return {"raw": raw, "source": "simulated", "obs_time": "x",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(monitor_mod, "fetch_metar", fake_fetch)
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T1", "dep": ap.airport("ZBAA"), "dest": ap.airport("ZGSZ"),
+              "aircraft": ap.aircraft("B737-800"), "pax": 100, "cargo_kg": 0,
+              "alternate": ""}
+    route = {"route": {"distance_nm": 1120, "alternates_dest": ["ZGGG"]}}
+    # 飞到 55%：当前位置距 ZGGG 应远大于 ZGSZ→ZGGG（约 53NM 级）
+    pos = {"lat": 40.08 + (22.64 - 40.08) * 0.55, "lon": 116.58 + (113.81 - 116.58) * 0.55}
+    watch = {"watch": {"callsign": "T1", "position": pos,
+                       "fuel_remaining_kg": 100, "final_reserve_kg": 1600,
+                       "contingency_kg": 800, "dest_weather_bad": True}}
+    out = exec_divert(ctx, {"watch": watch, "flight": flight, "route": route}, {})
+    rep = out["divert"]
+    assert rep["alternates"][0]["dist_from_now_nm"] > 300
+    assert rep["action"] == "NO-FEASIBLE-ALT"   # 100kg 剩油不可达任何备降场
