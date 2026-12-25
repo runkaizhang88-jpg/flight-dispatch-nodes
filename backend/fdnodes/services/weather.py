@@ -95,6 +95,8 @@ def parse_metar(raw: str) -> dict:
         m = re.match(r"^(\d{3}|VRB)(\d{2,3})(G(\d{2,3}))?(KT|MPS)$", t)
         if m:
             out["wind_dir"] = None if m.group(1) == "VRB" else int(m.group(1))
+            # 审查修复：VRB 变向风标记，侧风不确定（不得静默按 0 侧风）
+            out["wind_variable"] = (m.group(1) == "VRB")
             spd = int(m.group(2))
             out["wind_speed_kt"] = round(spd * MPS_TO_KT, 1) if m.group(5) == "MPS" else spd
             if m.group(4):
@@ -129,17 +131,20 @@ def parse_metar(raw: str) -> dict:
             if d:
                 out["wx"].append(d)
 
-    for t in cur:  # RVR 组（R36L/0800 或 R09/0800V0900）
-        m = re.match(r"^R(\w{2,4})/(\d{4})", t)
+    for t in cur:  # RVR 组（R36L/0800、R09/0800V0900、M/P 前缀）
+        m = re.match(r"^R(\w{2,4})/([MP]?)(\d{4})", t)
         if m:
-            out["rvr"][m.group(1)] = int(m.group(2))
+            out["rvr"][m.group(1)] = int(m.group(3))
+            if m.group(2):
+                out["rvr"][m.group(1)] = (int(m.group(3)) if m.group(2) == "P"
+                                          else -int(m.group(3)))
     for t in cur:  # VV 垂直能见度
         m = re.match(r"^VV(\d{3})$", t)
         if m:
             out["vertical_visibility_ft"] = int(m.group(1)) * 100
 
-    for t in cur:  # 云：layer 字段用于区分 ceiling（仅 BKN/OVC 构成云底高）
-        m = re.match(r"^(FEW|SCT|BKN|OVC|NSC|SKC)(\d{3})?(CB)?$", t)
+    for t in cur:  # 云：layer 区分 ceiling（仅 BKN/OVC）；接受 TCU 后缀
+        m = re.match(r"^(FEW|SCT|BKN|OVC|NSC|SKC)(\d{3})?(CB|TCU)?$", t)
         if m:
             cov = {"FEW": "少云", "SCT": "疏云", "BKN": "多云",
                    "OVC": "阴", "NSC": "无显著云", "SKC": "晴"}[m.group(1)]
@@ -193,7 +198,8 @@ def surface_state(parsed: dict) -> str:
     for k in ("阵雪", "雪", "冻雨", "霰", "冰粒"):
         if k in text:
             return "contaminated"
-    if "雨" in text or (parsed.get("visibility_m") or 9999) < 1000:
+    # 审查修复：仅降水才判 wet；无降水的大雾/低能见度道面仍为 dry
+    if "雨" in text or "毛毛雨" in text:
         return "wet"
     return "dry"
 
@@ -246,10 +252,11 @@ def parse_taf(raw: str) -> dict:
             continue
         if t in ("TEMPO", "BECMG", "FM") and i + 1 < len(tokens):
             rng = tokens[i + 1]
-            start = None
+            start, tend = None, None
             if "/" in rng:
                 a, b = rng.split("/")
                 start = _taf_dt(a)
+                tend = _taf_dt(b)
                 if t != "TEMPO":
                     cur["end"] = start or cur["end"]
             elif re.match(r"^\d{6}$", rng):
@@ -257,7 +264,9 @@ def parse_taf(raw: str) -> dict:
                 if t != "TEMPO":
                     cur["end"] = start or cur["end"]
             if t == "TEMPO":
-                cur["tempo"].append({"vis": None, "wx": [], "start": start})
+                # 审查修复：记录 TEMPO 时段 end，供窗口重叠判定
+                cur["tempo"].append({"vis": None, "wx": [],
+                                     "start": start, "end": tend})
                 i += 2
                 continue
             cur = {"start": start or base, "end": None, "vis": None,
@@ -309,7 +318,7 @@ def taf_window_assess(taf: dict, start, end) -> dict:
     只评估与窗口重叠的分段，并纳入 TEMPO 子组的最低能见度。
     """
     out = {"has_ts": False, "worst_visibility_m": None, "in_window": False,
-           "tempo_low": []}
+           "tempo_low": [], "min_ceiling_ft": None}
     for p in (taf or {}).get("periods", []):
         if not (p["start"] <= end):        # 分段尚未开始
             continue
@@ -320,7 +329,14 @@ def taf_window_assess(taf: dict, start, end) -> dict:
             out["worst_visibility_m"] = _min(out["worst_visibility_m"], p["vis"])
         if any("雷暴" in w for w in p.get("wx", [])):
             out["has_ts"] = True
+        for c in p.get("clouds", []):
+            if c.get("layer") in ("BKN", "OVC") and c.get("base_ft"):
+                out["min_ceiling_ft"] = _min(out["min_ceiling_ft"], c["base_ft"])
         for tg in p.get("tempo", []):
+            # 审查修复：TEMPO 仅在其时段与窗口重叠时才参与（此前只看大段）
+            ts, te = tg.get("start"), tg.get("end")
+            if ts is not None and te is not None and not (ts <= end and te >= start):
+                continue
             if tg.get("vis") is not None:
                 out["worst_visibility_m"] = _min(out["worst_visibility_m"], tg["vis"])
                 if tg["vis"] < config.DEST_VIS_MED_M:

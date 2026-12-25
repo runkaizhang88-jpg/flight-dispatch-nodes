@@ -29,16 +29,21 @@ def exec_weather(ctx, inputs, params):
     icaos = [flight["dep"]["icao"], flight["dest"]["icao"]]
     if flight.get("alternate"):
         icaos.append(flight["alternate"])
+    # 审查修复：先抓全部候选备降场天气，再评分选择（此前候选不在 weather 字典，
+    # 天气罚分恒为 0，评分形同虚设）
+    cand = []
+    for a in (route.get("alternates_dest") or []):
+        if a and a not in icaos and ctx.data.airport(a):
+            cand.append(a)
+    if flight.get("alternate") and flight["alternate"] not in icaos:
+        cand.append(flight["alternate"])
+    weather = fetch_many(icaos + cand)   # 并发抓取（含候选备降场）
 
-    weather = fetch_many(icaos)          # 并发抓取
-    # 备降场：手填优先，否则按航路表+天气评分选择，并纳入抓取（审查修复）
     alt_ap = None
     if flight.get("alternate") and ctx.data.airport(flight["alternate"]):
         alt_ap = ctx.data.airport(flight["alternate"])
     else:
         alt_ap = pick_alternate(ctx, flight, route, weather)
-    if alt_ap and alt_ap["icao"] not in weather:
-        weather[alt_ap["icao"]] = fetch_many([alt_ap["icao"]])[alt_ap["icao"]]
 
     warnings = []
     sources = {}
@@ -102,6 +107,12 @@ def exec_weather(ctx, inputs, params):
                 warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口 TEMPO 低能见度 "
                                          f"{assess['tempo_low']}",
                                  "severity": "medium"})
+            # 审查修复：TAF 云底也参与判定
+            mc = assess.get("min_ceiling_ft")
+            ceil_lim = 100 if dest_ils == "CAT II" else config.DEST_CEIL_FT
+            if mc is not None and mc < ceil_lim:
+                warnings.append({"text": f"{flight['dest']['icao']} TAF 云底 {mc}ft 低于参考云高 "
+                                         f"{ceil_lim}ft", "severity": "medium"})
         else:
             warnings.append({"text": f"{flight['dest']['icao']} TAF 有效期不覆盖 ETA 窗口，"
                                      f"以当前 METAR 替代评估",
@@ -110,11 +121,25 @@ def exec_weather(ctx, inputs, params):
         warnings.append({"text": f"{flight['dest']['icao']} 无 TAF 数据，落地时段以当前实况替代评估",
                          "severity": "low"})
 
-    # 审查修复：起飞场与备降场 TAF 也抓取并随报告输出（此前只取目的地）
+    # 审查修复：起飞场与备降场 TAF 也抓取并评估（此前只取目的地、抓了不评）
     taf_all = {flight["dest"]["icao"]: taf}
-    for extra in (flight["dep"]["icao"], alt_ap["icao"] if alt_ap else None):
-        if extra and extra not in taf_all:
-            taf_all[extra] = fetch_taf(extra)
+    taf_assess_all = {"dest": assess}
+    for extra, phase in ((flight["dep"]["icao"], "dep"),
+                         (alt_ap["icao"] if alt_ap else None, "alt")):
+        if not extra:
+            continue
+        t = fetch_taf(extra)
+        taf_all[extra] = t
+        if t:
+            a = taf_window_assess(t["parsed"], eta_utc - timedelta(hours=1),
+                                  eta_utc + timedelta(hours=3))
+            taf_assess_all[phase] = a
+            if a["in_window"] and (a["has_ts"] or
+                                   (a["worst_visibility_m"] is not None and
+                                    a["worst_visibility_m"] < config.DEST_VIS_MED_M)):
+                warnings.append({"text": f"{extra}（{phase}）TAF 窗口内预报恶劣天气 "
+                                         f"(TS={a['has_ts']}, vis={a['worst_visibility_m']})",
+                                 "severity": "medium"})
 
     return {"weather": weather, "taf": taf, "taf_all": taf_all,
             "taf_assess": assess,

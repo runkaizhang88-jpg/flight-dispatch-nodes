@@ -528,7 +528,7 @@ function renderResults() {
         `<span class="sev-chips"><span class="chip high">high ${hi}</span><span class="chip med">medium ${med}</span></span></div>`;
       html += `<div class="res-node"><div class="rb">` + rep.checklist.map((c) =>
         `<div class="checklist-row"><span>${esc(c.item)}</span><span class="st-${c.status}">${c.status}</span></div>`).join("") + `</div></div>`;
-      // 放行单可视化（121.696 要素）
+      // 放行单可视化（121.695 签派单要素）
       const rr = rep.release_record;
       if (rr) {
         const rows = [
@@ -538,7 +538,7 @@ function renderResults() {
           ["最低油量", rr.takeoff_min_fuel_kg != null ? rr.takeoff_min_fuel_kg + " kg" : "—"],
           ["生成(UTC)", rep.generated_at || "—"],
         ];
-        html += `<div class="res-node"><div class="rh">放行单（121.696 要素）</div><div class="rb rr-grid">` +
+        html += `<div class="res-node"><div class="rh">放行单（121.695 签派单要素）</div><div class="rb rr-grid">` +
           rows.map(([k, v]) => `<div class="rr-k">${esc(k)}</div><div class="rr-v">${esc(v)}</div>`).join("") +
           Object.entries(rr.weather_attachments || {}).map(([icao, a]) =>
             `<div class="rr-k">天气 ${esc(icao)}</div><div class="rr-v"><span class="chip ${a.source === "live" ? "ok" : "sim"}">${esc(a.source)}</span> ${esc(a.obs_time || "")}</div>`).join("") +

@@ -113,10 +113,15 @@ def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
     再按备降场自身进近设施套数加档（1 套 +1600/400，≥2 套不同 +800/200）。"""
     w = []
     base_vis, base_ceil, rws = _alt_baseline(alt_airport)
-    ils_set = {r.get("ils", "CAT I") for r in rws}
+    # 审查修复：分档看"不同跑道"数（≥2 条跑道进近），而非 ILS 类别是否不同
     add_vis, add_ceil = config.ALT_VIS_ADD_M, config.ALT_CEIL_ADD_FT
-    if len(rws) >= 2 and len(ils_set) > 1:
+    if len(rws) >= 2:
         add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
+    if base_ceil == config.ALT_CEIL_CAT2_FT:
+        # 121.643(e)：CAT II/III 备降最低须机组/飞机资格（含 III 类一发失效进近能力）
+        w.append({"text": f"{icao} 备降采用 CAT II/III 最低，须核实机组/飞机资格"
+                          f"(含 III 类一发失效进近能力, 121.643(e))",
+                  "severity": "medium"})
     if parsed.get("cavok"):
         return w
     w += _vis_warnings(_vis_value(parsed), icao, "备降",

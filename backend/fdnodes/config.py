@@ -45,6 +45,9 @@ ALT_VIS_ADD2_M = int(os.getenv("FD_ALT_VIS_ADD2", "800"))
 ALT_CEIL_ADD2_FT = int(os.getenv("FD_ALT_CEIL_ADD2", "200"))
 # 着陆尾风限制（kt）
 TAILWIND_MAX_KT = float(os.getenv("FD_TAILWIND_MAX", "10"))
+# 重心 MAC 运行包线（教学取值，过紧/过松均可配置）
+CG_MAC_MIN = float(os.getenv("FD_CG_MAC_MIN", "0.15"))
+CG_MAC_MAX = float(os.getenv("FD_CG_MAC_MAX", "0.27"))
 
 # ---- 燃油政策参数（CCAR-121.657/663 教学简化）----
 CONTINGENCY_PCT = float(os.getenv("FD_CONTINGENCY_PCT", "10"))   # 航程油 10%
@@ -53,7 +56,7 @@ FINAL_RESERVE_H = float(os.getenv("FD_RESERVE_H", "0.5"))        # 30min 等待
 ALT_PHASE_FACTOR = float(os.getenv("FD_ALT_PHASE", "1.3"))       # 备降相(复飞/爬/下/进近)
 ALTERNATE_DETOUR = float(os.getenv("FD_ALT_DETOUR", "1.05"))
 
-# 放行单抬头（121.696 要素之一）
+# 放行单抬头（121.695 签派单要素之一）
 OPERATOR = os.getenv("FD_OPERATOR", "DEMO OPS（教学演示运行）")
 
 WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))

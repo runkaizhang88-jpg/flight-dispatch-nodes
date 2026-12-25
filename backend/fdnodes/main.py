@@ -15,6 +15,7 @@ import logging
 import queue
 import re
 import threading
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -33,7 +34,10 @@ logger = logging.getLogger("fd.nodes")
 
 config.WORKFLOW_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="FlightDispatch Nodes", version="1.6.0",
+import os
+STREAM_TIMEOUT = float(os.getenv("FD_STREAM_TIMEOUT", "60"))
+
+app = FastAPI(title="FlightDispatch Nodes", version="1.7.0",
               description="Node-graph flight dispatch workflow engine")
 
 _ctx = ExecutionContext()
@@ -111,8 +115,11 @@ def run_stream(req: RunRequest):
         [n.model_dump() for n in g.nodes],
         [e.model_dump(by_alias=True) for e in g.edges])
     q: queue.Queue = queue.Queue()
+    cancel = threading.Event()   # 审查修复：可取消 + 超时，避免无限 daemon 线程
 
     def on_node(nid, payload):
+        if cancel.is_set():
+            raise RuntimeError("stream cancelled")
         q.put(payload)
 
     def worker():
@@ -125,8 +132,15 @@ def run_stream(req: RunRequest):
     threading.Thread(target=worker, daemon=True).start()
 
     def gen():
+        deadline = time.monotonic() + STREAM_TIMEOUT
         while True:
-            item = q.get()
+            remain = deadline - time.monotonic()
+            try:
+                item = q.get(timeout=max(0.1, remain))
+            except queue.Empty:
+                cancel.set()
+                yield (f"data: {json.dumps({'final': {'ok': False, 'errors': ['stream timeout'], 'results': {}}})}\n\n")
+                break
             # default=str：TAF/flight 输出含 datetime，SSE 需可序列化
             yield f"data: {json.dumps(item, ensure_ascii=False, default=str)}\n\n"
             if "final" in item:

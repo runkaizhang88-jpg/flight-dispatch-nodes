@@ -20,18 +20,21 @@ def exec_route_plan(ctx, inputs, params):
             "alternates_dest": [],
             "estimated": True,
         }
-    # 高度层按半球规则真实计算（审查修复：不再仅查表/一律 340-360）
+    # 审查修复：存量 routes.json 已有高度层则尊重之，不覆盖；仅缺失时按半球规则计算
     bearing = initial_bearing(flight["dep"], flight["dest"])
-    fl, alt_m = cruise_level_for(bearing, route["distance_nm"])
     route = dict(route)
-    route["cruise_fl"] = fl
-    route["cruise_alt_m"] = alt_m
+    if route.get("cruise_alt_m") is None or route.get("cruise_fl") is None:
+        fl, alt_m = cruise_level_for(bearing, route["distance_nm"])
+        route["cruise_fl"] = fl
+        route["cruise_alt_m"] = alt_m
+    else:
+        fl, alt_m = route["cruise_fl"], route["cruise_alt_m"]
     route["bearing"] = round(bearing, 1)
     tag = "（估算航路）" if route.get("estimated") else ""
-    dirn = "东行" if 90 <= bearing % 360 <= 270 else "西行"
+    dirn = "东行" if bearing % 360 < 180 else "西行"
     return {"route": route,
             "logs": [f"航路 {dep}→{dest}: {route['distance_nm']} NM, "
-                     f"{dirn}配 FL{fl}({alt_m}m), 航路点 "
+                     f"{dirn} FL{fl}({alt_m}m), 航路点 "
                      f"{'-'.join(route['segments'])} {tag}"]}
 
 

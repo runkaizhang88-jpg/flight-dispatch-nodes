@@ -73,14 +73,16 @@ def exec_runway(ctx, inputs, params):
         for heading in runway_headings(rwy["name"]):
             true_h = heading + dep_mag
             wd = dep_w or {}
-            wind_eff = max(wd.get("wind_speed_kt") or 0,
-                           wd.get("wind_gust_kt") or 0) or None
-            hw = headwind_component(wd.get("wind_dir"), wind_eff, true_h)
-            xw = crosswind_component(wd.get("wind_dir"), wind_eff, true_h)
+            # 审查修复：顶风修正只用持续风（阵风给顶风折扣非保守）；
+            # 侧风校核用 持续风/阵风 取大（保守）
+            steady = wd.get("wind_speed_kt")
+            gusty = max(steady or 0, wd.get("wind_gust_kt") or 0) or None
+            hw = headwind_component(wd.get("wind_dir"), steady, true_h)
+            xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
             d = ac["takeoff_base_m"] * wf_to * ef_to * surf_factor - hw * 18
             d = max(400, round(d))
-            # 停止道计入起飞可用距离（TODA 近似）
-            avail_to = rwy["length_m"] + rwy.get("stopway_m", 0)
+            # 审查修复：停止道只属 ASDA，不计入起飞可用距离（不能当 TODA 打折）
+            avail_to = rwy["length_m"] - rwy.get("displaced_threshold_m", 0)
             margin = avail_to - d
             ok = margin >= min_margin
             if xw > xwind_hard:
@@ -116,10 +118,10 @@ def exec_runway(ctx, inputs, params):
         for heading in runway_headings(rwy["name"]):
             true_h = heading + dest_mag
             wd = dest_w or {}
-            wind_eff = max(wd.get("wind_speed_kt") or 0,
-                           wd.get("wind_gust_kt") or 0) or None
-            hw = headwind_component(wd.get("wind_dir"), wind_eff, true_h)
-            xw = crosswind_component(wd.get("wind_dir"), wind_eff, true_h)
+            steady = wd.get("wind_speed_kt")
+            gusty = max(steady or 0, wd.get("wind_gust_kt") or 0) or None
+            hw = headwind_component(wd.get("wind_dir"), steady, true_h)
+            xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
             d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d - hw * 12
             d = max(350, round(d))
             # 内移入口：可用着陆距离 = 全长 − 内移入口

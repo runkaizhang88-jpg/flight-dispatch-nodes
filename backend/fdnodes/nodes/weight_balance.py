@@ -4,6 +4,7 @@
 审查修复：未连接油量节点时不再把 0 油当 TOW 静默计算，而是发 high 告警；
 pax 超座位数、货邮超 max_cargo_kg 均发 high 告警。
 """
+from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
 
 PAX_KG = 84  # 旅客+行李标准重量（教学取值）
@@ -46,14 +47,23 @@ def exec_weight_balance(ctx, inputs, params):
         warnings.append({"text": f"旅客 {flight['pax']} 人超座位数 {ac['pax']}",
                          "severity": "high"})
 
-    # 审查修复（#10）：补简化重心 MAC% 与平衡单（121.697 思想）。
-    # 力矩臂取典型站位（教学值）：OEW 17%、业载 27%、燃油 29%（占 MAC）。
-    arms = {"oew": 0.17, "traffic": 0.27, "fuel": 0.29}
-    mac = (oew * arms["oew"] + traffic * arms["traffic"]
-           + fuel_kg * arms["fuel"]) / max(tow, 1)
+    # 审查修复（#1 第六轮）：重心改为可变分布模型，使越限可达（此前固定三力臂
+    # 加权平均恒落在 17-29%，<10/>40 恒假，是死代码）。
+    # 客舱按前/后比例分布、货舱力臂可配，MAC 随装载分布移动。
+    oew_arm = 0.17
+    pax_fwd_frac = float(params.get("pax_fwd_pct", 30)) / 100.0
+    cargo_arm = float(params.get("cargo_arm_mac", 0.30))
+    fuel_arm = 0.25
+    pax_kg = flight["pax"] * 84
+    cargo_kg = flight["cargo_kg"]
+    mac = (oew * oew_arm
+           + pax_kg * (pax_fwd_frac * 0.18 + (1 - pax_fwd_frac) * 0.32)
+           + cargo_kg * cargo_arm
+           + fuel_kg * fuel_arm) / max(tow, 1)
     mac_pct = round(mac * 100, 1)
-    if mac_pct < 10 or mac_pct > 40:
-        warnings.append({"text": f"重心 MAC {mac_pct}% 超出典型范围(10-40%)，需配平",
+    lo, hi = config.CG_MAC_MIN * 100, config.CG_MAC_MAX * 100
+    if mac_pct < lo or mac_pct > hi:
+        warnings.append({"text": f"重心 MAC {mac_pct}% 超出运行包线({lo:.0f}-{hi:.0f}%)，需配平",
                          "severity": "medium"})
 
     weights = {
@@ -64,10 +74,12 @@ def exec_weight_balance(ctx, inputs, params):
         "load_factor_pct": round(tow / ac["mtow_kg"] * 100, 1),
         "mac_pct": mac_pct,
         "balance_sheet": [
-            {"item": "OEW", "kg": round(oew), "mac": arms["oew"]},
-            {"item": "业载(客+货)", "kg": round(traffic), "mac": arms["traffic"]},
-            {"item": "燃油", "kg": round(fuel_kg), "mac": arms["fuel"]},
-            {"item": "TOW/MAC%", "kg": round(tow), "mac": mac},
+            {"item": "OEW", "kg": round(oew), "mac": oew_arm},
+            {"item": "旅客", "kg": round(pax_kg),
+             "mac": round(pax_fwd_frac * 0.18 + (1 - pax_fwd_frac) * 0.32, 3)},
+            {"item": "货邮", "kg": round(cargo_kg), "mac": cargo_arm},
+            {"item": "燃油", "kg": round(fuel_kg), "mac": fuel_arm},
+            {"item": "TOW/MAC%", "kg": round(tow), "mac": round(mac, 3)},
         ],
         "note": "重心为教学简化力矩臂模型：实际系统需按机型力矩指数与平衡单计算",
     }
@@ -78,10 +90,12 @@ def exec_weight_balance(ctx, inputs, params):
 
 register(NodeDef(
     type="weight_balance", title="载重平衡", category="计算",
-    description="OEW/ZFW/TOW/LDW 与 MTOW/MZFW/MLW/货邮限重/座位数校核；缺油量节点告警",
+    description="OEW/ZFW/TOW/LDW 与重量/货邮/座位校核；可变分布重心 MAC%+平衡单",
     inputs=[Socket("flight", "航班信息", "flight"),
             Socket("fuel", "燃油计划", "fuel")],
     outputs=[Socket("weights", "重量数据", "weights"), Socket("warnings", "告警", "list")],
-    widgets=[Widget("crew_ops_kg", "机组+勤务 kg", "number", 900)],
+    widgets=[Widget("crew_ops_kg", "机组+勤务 kg", "number", 900),
+             Widget("pax_fwd_pct", "客舱前部占比 %", "number", 30),
+             Widget("cargo_arm_mac", "货舱力臂(%MAC)", "number", 0.30)],
     execute=exec_weight_balance,
 ))

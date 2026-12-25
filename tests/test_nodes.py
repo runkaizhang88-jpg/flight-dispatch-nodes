@@ -98,6 +98,7 @@ def _chain_graph(pax=150):
             {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
             {"from": "f", "from_socket": "flight", "to": "n", "to_socket": "flight"},
             {"from": "n", "from_socket": "notams", "to": "rl", "to_socket": "notams"},
+            {"from": "n", "from_socket": "warnings", "to": "rl", "to_socket": "notam_warnings"},
         ])
 
 
@@ -305,6 +306,7 @@ def _mk(icao, icao2):
             {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
             {"from": "f", "from_socket": "flight", "to": "n", "to_socket": "flight"},
             {"from": "n", "from_socket": "notams", "to": "rl", "to_socket": "notams"},
+            {"from": "n", "from_socket": "warnings", "to": "rl", "to_socket": "notam_warnings"},
         ])
 
 
@@ -423,3 +425,49 @@ def test_override_alternate_used_for_fuel():
     route = {"route": {"distance_nm": 616, "alternates_dest": ["ZSPD", "ZBAD"]}}
     out = exec_fuel(ctx, {"flight": flight, "route": route}, {"alternate": "ZBAD"})
     assert out["fuel"]["alternate_icao"] == "ZBAD"
+
+
+def test_cg_out_of_envelope_triggers():
+    """#1： aft-heavy 载荷应触发重心越限告警（此前死代码）。"""
+    from fdnodes.nodes.weight_balance import exec_weight_balance
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T7", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 50, "cargo_kg": 6000, "alternate": ""}
+    out = exec_weight_balance(ctx, {"flight": flight},
+                              {"cargo_arm_mac": 1.0, "pax_fwd_pct": 0})
+    assert any("重心" in w["text"] for w in out["warnings"])
+
+
+def test_cruise_level_uses_multiple_bands():
+    """#2：不同航程应落不同档，且西行用西行表。"""
+    from fdnodes.nodes.common import cruise_level_for, EAST_LEVELS, WEST_LEVELS
+    _, a_short = cruise_level_for(10, 200)     # 东行短程
+    _, a_long = cruise_level_for(10, 2500)     # 东行长程
+    assert a_short != a_long and a_short in EAST_LEVELS and a_long in EAST_LEVELS
+    _, w = cruise_level_for(200, 1000)
+    assert w in WEST_LEVELS
+
+
+def test_divert_uses_contingency_from_watch(monkeypatch):
+    """#5：divert 应读取 watch 的 contingency_kg 而非恒 0。"""
+    from fdnodes.nodes.divert import exec_divert
+    import fdnodes.nodes.divert as dmod
+    monkeypatch.setattr(dmod, "fetch_metar",
+                        lambda icao: {"raw": "", "source": "simulated",
+                                      "obs_time": "x",
+                                      "parsed": parse_metar("ZSPD 250300Z 30005KT 9999 FEW030 20/15 Q1010 NOSIG")})
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T8", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 100, "cargo_kg": 0, "alternate": ""}
+    route = {"route": {"distance_nm": 616, "alternates_dest": ["ZSPD"]}}
+    watch = {"watch": {"callsign": "T8", "position": {"lat": 36, "lon": 119},
+                       "fuel_remaining_kg": 500, "final_reserve_kg": 1600,
+                       "contingency_kg": 400, "dist_to_dest_nm": 600,
+                       "dest_weather_bad": False}}
+    out = exec_divert(ctx, {"watch": watch, "flight": flight, "route": route}, {})
+    # 500 < 1600+400 → 触发油量线，应进入改航/无可行备降分支
+    assert out["divert"]["action"] in ("DIVERT", "NO-FEASIBLE-ALT")

@@ -39,14 +39,16 @@ def exec_flight_watch(ctx, inputs, params):
     cruise_h = dist_nm / ac["cruise_speed_kt"]
     total_min = cruise_h * 60
 
-    t = max(0.0, min(1.5, elapsed_min / total_min))
+    # 审查修复：进度/位置扣除滑行时间（滑行阶段不应往前飞）
+    taxi_min = float(config.WATCH_TAXI_MIN)
+    airborne_min = max(0.0, elapsed_min - taxi_min)
+    t = max(0.0, min(1.5, airborne_min / total_min))
     pos = _interp(flight["dep"], flight["dest"], min(t, 1.0))
     dist_to_dest = round(dist_nm * max(0.0, 1 - t))
 
     # 滑行油用机型/计划值；滑行时长可配置
     taxi_kg = plan.get("taxi_kg", ac.get("taxi_kg", 120))
-    taxi_min = float(config.WATCH_TAXI_MIN)
-    used = taxi_kg + max(0.0, elapsed_min - taxi_min) / 60 * ac["fuel_flow_kg_h"]
+    used = taxi_kg + airborne_min / 60 * ac["fuel_flow_kg_h"]
     remaining = round(plan.get("total_kg", 0) - used)
     reserve = plan.get("final_reserve_kg", 0)
     contingency = plan.get("contingency_kg", 0)
@@ -87,8 +89,9 @@ def exec_flight_watch(ctx, inputs, params):
             "est_landing_fuel_kg": est_landing_fuel,
             "fuel_plan_total_kg": plan.get("total_kg", 0),
             "final_reserve_kg": reserve,
+            "contingency_kg": contingency,   # 审查修复：写出供改航决策使用
             "alternate_fuel_kg": alt_fuel,
-            "eta_min": round(total_min - elapsed_min, 1) if t < 1 else 0,
+            "eta_min": round(total_min - airborne_min, 1) if t < 1 else 0,
             "dest_weather_bad": dest_bad,
         },
         "warnings": warnings,

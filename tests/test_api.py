@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """HTTP API 冒烟测试（FastAPI TestClient，无需启动服务器）。"""
 import fdnodes.nodes  # noqa: F401
 from fastapi.testclient import TestClient
@@ -25,9 +25,12 @@ def test_run_rejects_invalid_graph():
     assert body["ok"] is False
 
 
-def test_run_empty_graph_ok():
+def test_run_empty_graph_trivial_ok_no_decision():
+    # 空图无节点，平凡 ok=True，但不应产生任何放行决策
     r = client.post("/api/run", json={"graph": {"nodes": [], "edges": []}})
-    assert r.status_code == 200 and r.json()["ok"] is True
+    body = r.json()
+    assert r.status_code == 200 and body["ok"] is True
+    assert body["results"] == {}
 
 
 def test_workflow_crud_roundtrip():

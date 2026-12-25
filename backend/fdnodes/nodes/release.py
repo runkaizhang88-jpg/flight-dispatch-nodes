@@ -18,8 +18,9 @@ SOURCE_CHECK = {
     "weights": "重量限制",
     "analysis": "跑道性能",
 }
-# 审查修复：门禁补 weather(wx_full) 与 notams，漏接不得输出 GO
-CORE_INPUTS = ("flight", "fuel_plan", "weights", "analysis", "wx_full", "notams")
+# 审查修复：门禁补 route/weather(wx_full)/notams，漏接不得输出 GO
+CORE_INPUTS = ("flight", "fuel_plan", "weights", "analysis", "wx_full",
+               "notams", "route")
 
 
 def _norm(w):
@@ -70,7 +71,16 @@ def exec_release(ctx, inputs, params):
             by_source.setdefault(key, []).extend(ws)
 
     # ---- 输入完备性门禁 ----
-    missing = [k for k in CORE_INPUTS if k not in inputs]
+    # 审查修复：不仅查 key 存在，还查值非空（None/空字典不得算已接）；
+    # notams 允许空列表（已接但无通告）。
+    def _present(k):
+        if k not in inputs:
+            return False
+        v = inputs.get(k)
+        if k == "notams":
+            return True
+        return bool(v)
+    missing = [k for k in CORE_INPUTS if not _present(k)]
 
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
     highs = [w for w in warnings if w["severity"] == "high"]
@@ -98,8 +108,15 @@ def exec_release(ctx, inputs, params):
             return "MISSING"
         return "PASS"
 
+    # 审查修复：表外城市对大圆估算航路不得给 PASS
+    if route.get("estimated"):
+        warnings.append({"text": "表外城市对使用大圆估算航路，数据可靠性低",
+                         "severity": "medium"})
+
     checklist = [
-        {"item": "航路可行性", "status": "PASS" if route else "MISSING"},
+        {"item": "航路可行性",
+         "status": ("CHECK" if route.get("estimated")
+                    else ("PASS" if route else "MISSING"))},
         {"item": "气象标准", "status": _status("weather")},
         {"item": "NOTAM 影响", "status": "CHECK" if notam_bad else "PASS"},
         {"item": "燃油裕度", "status": _status("fuel")},
@@ -119,6 +136,9 @@ def exec_release(ctx, inputs, params):
                      if sim else "全部气象为实况数据")
     else:
         prov_note = "未连接气象节点，无数据来源可溯源"
+    # 审查修复：NOTAM 亦为模拟库，放行单须明示，避免误当真实通告
+    notam_source = "simulated" if notam_ids else None
+    prov_note += "；NOTAM 为模拟库(source=simulated)" if notam_ids else ""
 
     alts = route.get("alternates_dest") or []   # 空安全
     report = {
@@ -135,7 +155,10 @@ def exec_release(ctx, inputs, params):
             "flight_date": flight.get("flight_date"),
             "departure": flight.get("dep", {}).get("icao") if flight.get("dep") else None,
             "destination": flight.get("dest", {}).get("icao") if flight.get("dest") else None,
-            "alternate": flight.get("alternate") or (alts[0] if alts else None),
+            # 审查修复：备降场与气象节点选定值保持一致（单一来源），不再各说各话
+            "alternate": (wx_full.get("alternate_icao") if isinstance(wx_full, dict)
+                          else None) or flight.get("alternate") \
+                or (alts[0] if alts else None),
             "route": {"segments": route.get("segments"),
                       "distance_nm": route.get("distance_nm"),
                       "cruise_fl": route.get("cruise_fl"),
@@ -172,6 +195,7 @@ register(NodeDef(
     inputs=[Socket("route", "航路信息", "any"),
             Socket("weather", "气象+告警", "any"),
             Socket("notams", "NOTAM", "any"),
+            Socket("notam_warnings", "NOTAM告警", "any"),
             Socket("fuel", "燃油告警", "any"),
             Socket("fuel_plan", "燃油计划", "any"),
             Socket("weights", "重量数据", "any"),

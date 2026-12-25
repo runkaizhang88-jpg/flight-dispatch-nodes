@@ -40,7 +40,8 @@ def cruise_level_for(bearing_deg, dist_nm):
     brg = bearing_deg % 360
     east = brg < 180                      # 0–179 东行
     levels = EAST_LEVELS if east else WEST_LEVELS
-    idx = 1 if dist_nm < 700 else min(len(levels) - 1, 3)
+    # 审查修复：按航程在多档间连续映射（此前只取 idx 1/3，其余档永远用不到）
+    idx = max(0, min(len(levels) - 1, round(dist_nm / 250)))
     alt_m = levels[idx]
     fl = round(alt_m / 30.48 / 10) * 10
     return fl, alt_m

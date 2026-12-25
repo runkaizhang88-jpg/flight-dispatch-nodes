@@ -70,6 +70,11 @@ def exec_divert(ctx, inputs, params):
         reasons.append("目的地天气低于运行标准")
     if remaining < reserve + contingency:
         reasons.append(f"剩余油量 {remaining}kg 低于储备+应急线")
+    # 审查修复：CONTINUE 也须校验余油够继续飞到目的地+储备
+    fuel_to_dest = watch.get("dist_to_dest_nm", 0) / cruise * ff
+    if not reasons and remaining < fuel_to_dest + reserve:
+        reasons.append(f"剩余油量 {remaining}kg 不足以继续飞到目的地+储备"
+                       f"({fuel_to_dest + reserve:.0f}kg)")
 
     if reasons:
         feasible_alts.sort(key=lambda x: -x[0])
