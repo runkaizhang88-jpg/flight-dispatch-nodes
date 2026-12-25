@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """FlightDispatch Nodes 后端入口。
 
 API 一览：
@@ -12,11 +12,13 @@ API 一览：
 """
 import json
 import logging
+import queue
 import re
+import threading
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,7 +33,7 @@ logger = logging.getLogger("fd.nodes")
 
 config.WORKFLOW_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="FlightDispatch Nodes", version="1.0.0",
+app = FastAPI(title="FlightDispatch Nodes", version="1.4.0",
               description="Node-graph flight dispatch workflow engine")
 
 _ctx = ExecutionContext()
@@ -95,6 +97,43 @@ def run_graph(req: RunRequest):
     logger.info("run nodes=%d edges=%d ok=%s",
                 len(g.nodes), len(g.edges), result["ok"])
     return result
+
+
+@app.post("/api/run_stream")
+def run_stream(req: RunRequest):
+    """SSE 流式回传：每个节点完成即推送一条事件，最后推送 final 完整结果。
+
+    审查修复：此前"逐节点状态/耗时实时回传"不成立（同步阻塞一次返回）。
+    执行放在后台线程，主线程用队列把 on_node 事件转成 SSE。
+    """
+    g = req.graph
+    wf = WorkflowGraph(
+        [n.model_dump() for n in g.nodes],
+        [e.model_dump(by_alias=True) for e in g.edges])
+    q: queue.Queue = queue.Queue()
+
+    def on_node(nid, payload):
+        q.put(payload)
+
+    def worker():
+        try:
+            res = wf.run(_ctx, on_node=on_node)
+            q.put({"final": res})
+        except Exception as exc:  # noqa: BLE001
+            q.put({"final": {"ok": False, "errors": [str(exc)], "results": {}}})
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def gen():
+        while True:
+            item = q.get()
+            # default=str：TAF/flight 输出含 datetime，SSE 需可序列化
+            yield f"data: {json.dumps(item, ensure_ascii=False, default=str)}\n\n"
+            if "final" in item:
+                break
+
+    logger.info("run_stream nodes=%d edges=%d", len(g.nodes), len(g.edges))
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 # ---------------- 工作流模板 ----------------

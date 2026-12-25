@@ -1,0 +1,103 @@
+# -*- coding: utf-8 -*-
+"""节点：改航决策（当前位置→备降场计需油 + 可达性筛选）。"""
+from .. import config
+from ..engine.registry import NodeDef, Socket, register
+from ..services.weather import fetch_metar
+from .common import haversine_nm
+
+
+def exec_divert(ctx, inputs, params):
+    w_in = inputs.get("watch")
+    watch = w_in.get("watch", w_in) if isinstance(w_in, dict) else w_in
+    flight = inputs.get("flight")
+    r_in = inputs.get("route")
+    route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
+    if not (watch and flight):
+        raise ValueError("需要连接『飞行监控』和『飞行任务输入』节点")
+
+    ac = flight["aircraft"]
+    cruise = ac["cruise_speed_kt"]
+    ff = ac["fuel_flow_kg_h"]
+    remaining = watch.get("fuel_remaining_kg", 0)
+    reserve = watch.get("final_reserve_kg", 0)
+    contingency = watch.get("contingency_kg", 0)
+    pos = watch.get("position") or flight["dep"]
+
+    cand, seen = [], set()
+    for a in route.get("alternates_dest", []) or []:
+        a = (a or "").upper()
+        if not a or a in seen:
+            continue
+        seen.add(a)
+        if a in (flight["dep"]["icao"], flight["dest"]["icao"]):
+            continue
+        cand.append(a)
+
+    alt_report, feasible_alts = [], []
+    for icao in cand:
+        ap = ctx.data.airport(icao)
+        if not ap:
+            alt_report.append({"icao": icao, "source": "unknown",
+                               "feasible": False, "score": -1,
+                               "note": "机场码不在数据库中，不评估、不推荐"})
+            continue
+        m = fetch_metar(icao)
+        p = m["parsed"]
+        score = 100
+        if p.get("visibility_m") is not None and p["visibility_m"] < 1500:
+            score -= 40
+        if any("雷暴" in x for x in p.get("wx", [])):
+            score -= 60
+        if p.get("wind_gust_kt") and p["wind_gust_kt"] > 30:
+            score -= 20
+        if any(c.get("base_ft") and c["base_ft"] < 400 for c in p.get("clouds", [])):
+            score -= 20
+        # 需油：当前位置→备降场，含复飞/进近相因子与复飞油
+        dist = haversine_nm({"lat": pos["lat"], "lon": pos["lon"]}, ap)
+        required = dist / cruise * ff * config.ALT_PHASE_FACTOR \
+            + ac.get("go_around_kg", 0) + reserve
+        feasible = remaining >= required
+        if feasible:
+            feasible_alts.append((score, icao))
+        alt_report.append({"icao": icao, "source": m["source"],
+                           "visibility_m": p.get("visibility_m"),
+                           "dist_from_now_nm": round(dist),
+                           "required_fuel_kg": round(required),
+                           "feasible": feasible, "score": score})
+
+    reasons = []
+    if watch.get("dest_weather_bad"):
+        reasons.append("目的地天气低于运行标准")
+    if remaining < reserve + contingency:
+        reasons.append(f"剩余油量 {remaining}kg 低于储备+应急线")
+
+    if reasons:
+        feasible_alts.sort(key=lambda x: -x[0])
+        if feasible_alts:
+            action, detail = "DIVERT", f"建议改航 {feasible_alts[0][1]}"
+        else:
+            action = "NO-FEASIBLE-ALT"
+            detail = "目的不可用且无油量可达的备降场，需立即评估就近合适机场"
+            reasons.append("无可行备降场")
+    else:
+        action, detail = "CONTINUE", "天气与油量均在标准内，继续飞向目的地"
+
+    return {
+        "divert": {"action": action, "detail": detail, "reasons": reasons,
+                   "alternates": alt_report, "callsign": watch.get("callsign")},
+        "warnings": [{"text": r, "severity": "high"} for r in reasons]
+        if action != "CONTINUE" else [],
+        "logs": [f"监控决策: {action} —— {detail}"],
+    }
+
+
+register(NodeDef(
+    type="divert_decision", title="改航决策", category="监控",
+    description="当前位置→备降场计需油（含复进近相+复飞油）、可达性筛选 → 继续/改航/无可行备降",
+    inputs=[Socket("watch", "监控数据", "watch"),
+            Socket("flight", "航班信息", "flight"),
+            Socket("route", "航路信息", "route")],
+    outputs=[Socket("divert", "改航建议", "divert"), Socket("warnings", "告警", "list")],
+    widgets=[],
+    execute=exec_divert,
+))

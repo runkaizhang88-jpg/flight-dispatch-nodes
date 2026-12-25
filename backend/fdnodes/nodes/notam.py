@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
-"""NOTAM（航行通告）节点：按机场集合 + 有效期窗口筛查通告。
+"""节点：NOTAM 核查（有效期窗口 + 数据源标注）。
 
-筛查逻辑：影响机场交集 → 有效期过滤（未生效/已过期剔除）→
-medium/high 级别生成结构化告警。数据为本地模拟库，接口对齐真实
-NOTAM 系统（含 FIR/类型/有效期字段），便于日后替换真实数据源。
+审查修复：数据为模拟库时显式标注 source=simulated；
+库内无有效期内通告时发出 medium 告警，不再静默归零当作"无通告"。
 """
 from datetime import datetime, timezone
 
@@ -45,17 +44,22 @@ def exec_notam(ctx, inputs, params):
     warnings = [{"text": f"[{n['id']}] {n.get('impact', '')}",
                  "severity": n.get("severity", "low")}
                 for n in hits if n.get("severity") in ("high", "medium")]
+    if not hits:
+        warnings.append({"text": "NOTAM 库无有效期内通告（可能已过期或未接入真实源），"
+                                 "请人工确认航行通告状态",
+                         "severity": "medium"})
     return {
         "notams": hits,
+        "source": "simulated",   # 模拟库标注（与天气 source 同约定）
         "warnings": warnings,
         "logs": [f"NOTAM 筛查: 命中 {len(hits)} 条有效期内通告，"
-                 f"剔除已过期 {expired} 条 / 未生效 {future} 条"],
+                 f"剔除已过期 {expired} 条 / 未生效 {future} 条（数据源: 模拟库）"],
     }
 
 
 register(NodeDef(
     type="notam_node", title="NOTAM 核查", category="情报",
-    description="按影响机场集合 + 有效期窗口筛查航行通告，medium/high 生成结构化告警",
+    description="影响机场集合 + 有效期窗口筛查；模拟数据源显式标注；全过期时告警",
     inputs=[Socket("flight", "航班信息", "flight")],
     outputs=[Socket("notams", "通告列表", "list"), Socket("warnings", "告警", "list")],
     widgets=[],

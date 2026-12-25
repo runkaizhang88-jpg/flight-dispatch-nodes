@@ -80,14 +80,20 @@ def check_approach(parsed: dict, icao: str, ils_cat: str = "CAT I") -> list:
     return w
 
 
-def check_alternate(parsed: dict, icao: str, dest_ils: str = "CAT I") -> list:
-    """备降场最低 = 目的地进近最低 + 增量（121.643 教学简化）。"""
+def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
+    """备降场最低 = 目的地进近最低 + 增量（121.643 教学简化）。
+
+    审查修复：加严档方向写反（此前 -=）且误按目的地 ILS 分档。
+    现按备降场自身跑道配置分档：两跑道且进近设施不同 → 再加 +800m/+200ft。
+    """
     w = []
     add_vis = config.ALT_VIS_ADD_M
     add_ceil = config.ALT_CEIL_ADD_FT
-    if dest_ils != "CAT I":
-        add_vis -= 800   # 双跑道/不同进近设施的加严档简化
-        add_ceil -= 200
+    rws = (alt_airport or {}).get("runways", [])
+    ils_set = {r.get("ils", "CAT I") for r in rws}
+    if len(rws) >= 2 and len(ils_set) > 1:
+        add_vis += 800   # 双跑道不同进近设施：加严（121.643 思想）
+        add_ceil += 200
     if parsed.get("cavok"):
         return w
     vis = parsed.get("visibility_m")

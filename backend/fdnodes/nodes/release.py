@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """放行决策节点：汇总全链路结构化告警 + 生成可审计放行单。
 
-v1.2.0 审查修复（对照 121.696 放行单要素）：
-  · 报告补齐：公司、机型/登记号、航班日期、机组、起降场/备降场/航路、
-    运行类型、起飞最低油量、随附 METAR/TAF 原文与观测时刻；
-  · generated_at 标注 UTC（Z 后缀）；
-  · provenance 修正：未连接气象节点时不再误报"全部气象为实况"。
+审查修复：
+  · 输入完备性门禁：核心计算输入（flight/fuel_plan/weights/analysis）缺失时
+    直接 NO-GO"输入不完整"，杜绝"漏接告警线仍输出 GO"；
+  · 备降场取值空安全（不再对空列表取下标崩溃）；
+  · 121.696 要素、UTC 时间戳、provenance 修正（见 v1.2.0）。
 """
 from datetime import datetime, timezone
 
@@ -18,6 +18,7 @@ SOURCE_CHECK = {
     "weights": "重量限制",
     "analysis": "跑道性能",
 }
+CORE_INPUTS = ("flight", "fuel_plan", "weights", "analysis")
 
 
 def _norm(w):
@@ -30,6 +31,7 @@ def _norm(w):
 
 
 def exec_release(ctx, inputs, params):
+    inputs = inputs or {}
     warnings, notam_sevs, sources = [], [], {}
     by_source = {k: [] for k in list(SOURCE_CHECK) + ["notams"]}
 
@@ -41,7 +43,7 @@ def exec_release(ctx, inputs, params):
     r_in = inputs.get("route") or {}
     route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
 
-    for key, val in (inputs or {}).items():
+    for key, val in inputs.items():
         if key in ("flight", "wx_full"):
             continue
         if key == "notams" and isinstance(val, list):
@@ -61,12 +63,17 @@ def exec_release(ctx, inputs, params):
             warnings += ws
             by_source.setdefault(key, []).extend(ws)
 
+    # ---- 输入完备性门禁 ----
+    missing = [k for k in CORE_INPUTS if k not in inputs]
+
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
     highs = [w for w in warnings if w["severity"] == "high"]
     mediums = [w for w in warnings if w["severity"] == "medium"]
     notam_bad = any(s in ("high", "medium") for s in notam_sevs)
 
-    if highs:
+    if missing:
+        decision, label = "NO-GO", "禁止放行（放行单输入不完整: " + ",".join(missing) + "）"
+    elif highs:
         decision, label = "NO-GO", "禁止放行（存在 high 级告警）"
     elif strict and warnings:
         decision, label = "NO-GO", "禁止放行（严格模式：存在任何告警）"
@@ -81,6 +88,8 @@ def exec_release(ctx, inputs, params):
             return "FAIL"
         if any(w.get("severity") == "medium" for w in ws):
             return "CHECK"
+        if key in missing:
+            return "MISSING"
         return "PASS"
 
     checklist = [
@@ -92,7 +101,6 @@ def exec_release(ctx, inputs, params):
         {"item": "跑道性能", "status": _status("analysis")},
     ]
 
-    # ---- 121.696 放行单要素 ----
     ac = flight.get("aircraft") or {}
     attachments = {}
     for icao, m in (weather_dict or {}).items():
@@ -106,6 +114,7 @@ def exec_release(ctx, inputs, params):
     else:
         prov_note = "未连接气象节点，无数据来源可溯源"
 
+    alts = route.get("alternates_dest") or []   # 空安全
     report = {
         "decision": decision, "label": label,
         "checklist": checklist,
@@ -120,9 +129,7 @@ def exec_release(ctx, inputs, params):
             "flight_date": flight.get("flight_date"),
             "departure": flight.get("dep", {}).get("icao") if flight.get("dep") else None,
             "destination": flight.get("dest", {}).get("icao") if flight.get("dest") else None,
-            "alternate": (flight.get("alternate")
-                          or route.get("alternates_dest", [None])[0] if route
-                          else flight.get("alternate")),
+            "alternate": flight.get("alternate") or (alts[0] if alts else None),
             "route": {"segments": route.get("segments"),
                       "distance_nm": route.get("distance_nm"),
                       "cruise_fl": route.get("cruise_fl"),
@@ -144,7 +151,7 @@ def exec_release(ctx, inputs, params):
 
 register(NodeDef(
     type="release_node", title="放行决策", category="决策",
-    description="结构化告警→GO/CAUTION/NO-GO；生成含 121.696 要素的可审计放行单",
+    description="结构化告警→GO/CAUTION/NO-GO；输入不完整直接 NO-GO；生成 121.696 放行单",
     inputs=[Socket("route", "航路信息", "any"),
             Socket("weather", "气象+告警", "any"),
             Socket("notams", "NOTAM", "any"),

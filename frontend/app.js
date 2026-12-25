@@ -1,6 +1,6 @@
 /* 签派节点系统前端 —— 参考 ComfyUI 交互：节点库、拖拽连线、参数面板、执行反馈。
- * v1.3.0 可视化/可操作化升级：视图控制(缩放/适应/自动布局)、节点库搜索+拖放、
- * 节点复制、连线悬停提示与关联高亮、执行流动画、放行单可视化、HUD 统计。 */
+ * v1.4.0：SSE 流式逐节点回传、状态色分级、可视化/可操作化升级
+ * （视图控制、节点库搜索+拖放、节点复制、连线提示与高亮、放行单可视化、HUD）。 */
 "use strict";
 
 // ---------------- 全局状态 ----------------
@@ -453,26 +453,59 @@ async function runGraph() {
   const status = $("#status");
   status.textContent = "执行中…"; status.className = "status";
   wiresSvg.classList.add("flowing");
+  state.results = { ok: true, results: {} };
   try {
-    const r = await fetch("/api/run", {
+    const r = await fetch("/api/run_stream", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ graph: { nodes: state.nodes, edges: state.edges } }),
     });
-    const data = await r.json();
-    state.results = data;
-    if (!data.ok && data.errors && data.errors.length) {
-      status.textContent = "✗ " + data.errors[0]; status.className = "status err";
-      $("#result-box").innerHTML = `<div class="res-node"><div class="rh">图校验错误</div><div class="rb"><div class="err">${data.errors.map(esc).join("<br>")}</div></div></div>`;
-    } else {
-      const okCount = Object.values(data.results).filter((r) => r.status === "ok").length;
-      status.textContent = `✓ ${okCount}/${state.nodes.length} 节点完成`; status.className = "status ok";
-      renderResults();
+    if (!r.body) throw new Error("no stream");
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "";
+    // 逐节点事件 → 实时点亮节点（审查修复：此前为同步阻塞一次返回）
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        const line = buf.slice(0, idx).trim(); buf = buf.slice(idx + 2);
+        if (!line.startsWith("data: ")) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.final) {
+          state.results = ev.final;
+          renderResults();
+        } else if (ev.id) {
+          state.results.results[ev.id] = {
+            status: ev.status, logs: ev.logs || [],
+            duration_ms: ev.duration_ms, error: ev.error, outputs: {},
+          };
+        }
+        renderNodes();
+      }
     }
-    renderNodes();
+    // 状态色分级：全 ok 绿 / 有跳过 黄 / 有错误或校验失败 红
+    const res = state.results.results || {};
+    const vals = Object.values(res);
+    const ok = vals.filter((x) => x.status === "ok").length;
+    const err = vals.filter((x) => x.status === "error").length;
+    const skip = vals.filter((x) => x.status === "skipped").length;
+    if (!state.results.ok && (state.results.errors || []).length) {
+      status.textContent = "✗ " + state.results.errors[0]; status.className = "status err";
+      $("#result-box").innerHTML = `<div class="res-node"><div class="rh">图校验错误</div><div class="rb"><div class="err">${state.results.errors.map(esc).join("<br>")}</div></div></div>`;
+    } else if (err) {
+      status.textContent = `✗ ${ok}/${state.nodes.length} 完成, ${err} 错误`; status.className = "status err";
+    } else if (skip) {
+      status.textContent = `⚠ ${ok}/${state.nodes.length} 完成, ${skip} 跳过`; status.className = "status warn";
+    } else {
+      status.textContent = `✓ ${ok}/${state.nodes.length} 节点完成`; status.className = "status ok";
+    }
   } catch (err) {
     status.textContent = "✗ 请求失败"; status.className = "status err";
   } finally {
     wiresSvg.classList.remove("flowing");
+    renderNodes();
   }
 }
 

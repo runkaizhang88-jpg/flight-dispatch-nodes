@@ -36,6 +36,10 @@ _CACHE: dict = {}
 _LOCK = threading.Lock()
 _TTL = config.WEATHER_CACHE_TTL
 
+# 1 m/s = 1.944 kt（审查修复：此前误用 1.151——那是 mph/knot 系数；
+# 国内 METAR 风速单位均为 MPS，错误系数导致风速/阵风/侧风低估约 41%）
+MPS_TO_KT = 1.944
+
 WEATHER_CN = {
     "RA": "雨", "DZ": "毛毛雨", "SN": "雪", "SG": "雪粒", "IC": "冰晶",
     "PL": "冰粒", "GR": "冰雹", "GS": "霰", "FG": "雾", "BR": "轻雾",
@@ -92,10 +96,10 @@ def parse_metar(raw: str) -> dict:
         if m:
             out["wind_dir"] = None if m.group(1) == "VRB" else int(m.group(1))
             spd = int(m.group(2))
-            out["wind_speed_kt"] = round(spd * 1.151) if m.group(5) == "MPS" else spd
+            out["wind_speed_kt"] = round(spd * MPS_TO_KT, 1) if m.group(5) == "MPS" else spd
             if m.group(4):
                 g = int(m.group(4))
-                out["wind_gust_kt"] = round(g * 1.151) if m.group(5) == "MPS" else g
+                out["wind_gust_kt"] = round(g * MPS_TO_KT, 1) if m.group(5) == "MPS" else g
             break
 
     if "CAVOK" in tokens:
@@ -207,7 +211,8 @@ def parse_taf(raw: str) -> dict:
         except ValueError:
             return None
 
-    base = _dt(vfrom[2:]) or datetime.now(timezone.utc)
+    # vfrom/vto 形如 250300（DDHHMM，无 Z），审查修复：此前误切 [2:] 致解析恒为 None
+    base = _dt(vfrom) or datetime.now(timezone.utc)
     periods = [{"start": base, "end": None, "vis": None, "wx": [], "tempo": []}]
     cur = periods[0]
     i = 4
@@ -234,7 +239,7 @@ def parse_taf(raw: str) -> dict:
         else:
             hhmm = None
         if hhmm:
-            new_start = _dt(hhmm[2:]) or base
+            new_start = _dt(hhmm) or base
             cur["end"] = new_start          # 前一段有效期止于 FM/BECMG 开始
             cur = {"start": new_start, "end": None, "vis": None,
                    "wx": [], "tempo": []}
@@ -252,9 +257,9 @@ def parse_taf(raw: str) -> dict:
                 else:
                     cur["wx"].append(d)
         i += 1
-    periods[-1]["end"] = _dt(vto[2:])
+    periods[-1]["end"] = _dt(vto)
     return {"periods": periods,
-            "valid_from": _dt(vfrom[2:]), "valid_to": _dt(vto[2:]),
+            "valid_from": _dt(vfrom), "valid_to": _dt(vto),
             "raw": raw}
 
 
@@ -341,7 +346,9 @@ def fetch_taf(icao: str):
         r = httpx.get(TAF_URL, params={"ids": icao, "format": "json"},
                       timeout=config.WEATHER_TIMEOUT)
         if r.status_code == 200 and r.json():
-            raw = r.json()[0].get("rawTaf") or ""
+            item = r.json()[0]
+            # 审查修复：API 实际字段为 rawTAF（此前误读 rawTaf 致 fetch_taf 恒为 None）
+            raw = item.get("rawTAF") or item.get("rawTaf") or ""
             if raw:
                 result = {"raw": raw, "source": "live", "parsed": parse_taf(raw)}
     except Exception:

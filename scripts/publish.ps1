@@ -1,7 +1,7 @@
-# 一键发布脚本：将历史合并为单一提交并强制推送到 GitHub。
-# 仓库约定：始终只保留最新版本（单一提交历史）。
+# 一键发布脚本：保留迭代历史地提交并推送到 GitHub。
+# 约定：每个版本一个清晰提交，main 分支即最新可用版本，同时保留可追溯历史。
 #
-# 用法:  .\scripts\publish.ps1 "v1.2.0: 本次升级描述"
+# 用法:  .\scripts\publish.ps1 "v1.4.0: 本次升级描述"
 param([Parameter(Mandatory = $true)][string]$Message)
 $ErrorActionPreference = "Stop"
 Set-Location (Join-Path $PSScriptRoot "..")
@@ -10,13 +10,20 @@ Set-Location (Join-Path $PSScriptRoot "..")
 git config user.name "FlightDispatch Nodes"
 git config user.email "dispatch-nodes@users.noreply.github.com"
 
+# 确保在 main 分支（已在 main 时不切换，避免 stderr 触发 Stop）
+$cur = (git rev-parse --abbrev-ref HEAD)
+if ($cur -ne "main") { git checkout main | Out-Null }
+
 git add -A
-$branch = "release-" + (Get-Date -Format "yyyyMMddHHmmss")
-git checkout --orphan $branch | Out-Null
-git commit -m $Message | Out-Null
-git branch -D main 2>$null
-git branch -m main
-git push --force origin main | Out-Null
+# 无变更时不产生空提交
+$changed = git status --porcelain
+if ($changed) {
+    git commit -m $Message | Out-Null
+    Write-Host "已提交: $Message"
+} else {
+    Write-Host "无变更，跳过提交"
+}
+git push origin main | Out-Null
 
 Write-Host "已发布: $Message"
-git log --format="%h | %an | %s" -n 1
+git log --format="%h | %an | %s" -n 3

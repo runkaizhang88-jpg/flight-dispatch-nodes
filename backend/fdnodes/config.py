@@ -32,6 +32,8 @@ ALT_CEIL_ADD_FT = int(os.getenv("FD_ALT_CEIL_ADD", "400"))
 # 侧风限制软/硬限（机型可用 aircraft.xwind_limit_kt 覆盖硬限）
 XWIND_SOFT_KT = float(os.getenv("FD_XWIND_SOFT", "25"))
 XWIND_HARD_KT = float(os.getenv("FD_XWIND_HARD", "30"))
+# 飞行监控滑行段时长（min），滑行油用机型计划值（审查修复：不再硬编码 15）
+WATCH_TAXI_MIN = float(os.getenv("FD_WATCH_TAXI_MIN", "15"))
 
 # ---- 燃油政策参数（CCAR-121.657/663 教学简化）----
 CONTINGENCY_PCT = float(os.getenv("FD_CONTINGENCY_PCT", "10"))   # 航程油 10%

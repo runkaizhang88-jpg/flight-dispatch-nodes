@@ -1,16 +1,9 @@
 # -*- coding: utf-8 -*-
-"""跑道性能分析节点：双向起飞/着陆距离校核与侧风限制检查。
+"""节点：跑道性能分析（双向起降距离、侧风、压力高度、道面状态）。
 
-v1.2.0 审查修复：
-  · 插槽解包回归：inputs["weather"]/["weights"] 已是内层字典，不再二次 .get；
-  · 高度温度因子改用**压力高度**（标高 + QNH 修正），QNH 不再被解析后闲置；
-  · 侧风检查使用稳风/阵风取大值；侧风硬限优先取机型字段 xwind_limit_kt；
-  · 道面状态三档：dry / wet / contaminated（FZRA、SHRASN 等解析为空时
-    不再按干跑道）；
-  · 着陆重量因子分母改为 MLW（原来误用 MTOW，系统性低估 4-7%）。
-
-模型局限（论文需声明）：基准距离与风修正系数为教学取值（无 AFM 出处）；
-跑道长度直接当作可用跑道长度（未区分 TORA/TODA/ASDA/LDA、内移入口、坡度）。
+审查修复：
+  · 着陆方向全部不满足裕度时发 high 告警（此前静默返回 None）；
+  · 目的机场着陆侧风同样校核（此前只查起飞侧风）。
 """
 import re
 
@@ -18,6 +11,7 @@ from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
 from ..services.weather import (crosswind_component, headwind_component,
                                 surface_state)
+from .common import inner
 
 
 def runway_headings(name: str) -> list:
@@ -30,17 +24,7 @@ def runway_headings(name: str) -> list:
     return heads
 
 
-def _inner(val, key):
-    """插槽值兼容两种约定：内层字典直用；若为完整输出则取 key。"""
-    if isinstance(val, dict):
-        if key in val and isinstance(val[key], dict):
-            return val[key]
-        return val
-    return {}
-
-
 def _pressure_altitude(elev_ft, qnh):
-    """压力高度 ≈ 标高 + (1013.25 − QNH) × 27 ft/ hPa。"""
     if qnh is None:
         return elev_ft
     return round(elev_ft + (1013.25 - qnh) * 27)
@@ -50,8 +34,8 @@ def exec_runway(ctx, inputs, params):
     flight = inputs.get("flight")
     if not flight:
         raise ValueError("需要连接『飞行任务输入』节点")
-    wdict = _inner(inputs.get("weather"), "weather")      # 解包修复
-    wdata = _inner(inputs.get("weights"), "weights")      # 解包修复
+    wdict = inner(inputs.get("weather"), "weather")
+    wdata = inner(inputs.get("weights"), "weights")
     ac = flight["aircraft"]
     tow = wdata.get("tow_kg", ac["mtow_kg"])
     lw = wdata.get("est_ldw_kg", ac["mlw_kg"])
@@ -79,7 +63,6 @@ def exec_runway(ctx, inputs, params):
                                 (dep_w or {}).get("qnh_hpa"))
     surf_factor = {"dry": 1.0, "wet": 1.18, "contaminated": 1.35}[state]
 
-    # 起飞：重量因子以 MTOW 归一
     wf_to = 0.75 + 0.25 * (min(tow, ac["mtow_kg"]) / ac["mtow_kg"]) ** 1.5
     ef_to = 1 + ac["alt_penalty_per_1000ft"] * (pa_dep / 1000) \
         + ac["temp_penalty_per_10c"] * max(0, (temp_c - 20) / 10)
@@ -109,7 +92,6 @@ def exec_runway(ctx, inputs, params):
                                   "margin_m": margin, "headwind_kt": hw,
                                   "crosswind_kt": xw, "ok": ok})
 
-    # 着陆：重量因子以 MLW 归一（审查修复）
     d_temp = (dest_w or {}).get("temp_c")
     if d_temp is None:
         d_temp = 20
@@ -127,18 +109,30 @@ def exec_runway(ctx, inputs, params):
             wind_eff = max(wd.get("wind_speed_kt") or 0,
                            wd.get("wind_gust_kt") or 0) or None
             hw = headwind_component(wd.get("wind_dir"), wind_eff, heading)
+            xw = crosswind_component(wd.get("wind_dir"), wind_eff, heading)
             d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d - hw * 12
             d = max(350, round(d))
             margin = rwy["length_m"] - d
+            ok = margin >= min_margin
+            if xw > xwind_hard:
+                ok = False
+                warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
+                                         f"{xw}kt 超硬限 {xwind_hard}kt", "severity": "high"})
+            elif xw > xwind_soft:
+                warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
+                                         f"{xw}kt 超软限 {xwind_soft}kt", "severity": "medium"})
             ld_candidates.append({"runway": rwy["name"], "heading": heading,
                                   "length_m": rwy["length_m"], "landing_dist_m": d,
                                   "margin_m": margin, "headwind_kt": hw,
-                                  "ok": margin >= min_margin})
+                                  "crosswind_kt": xw, "ok": ok})
 
     to_ok = sorted([c for c in to_candidates if c["ok"]], key=lambda c: -c["margin_m"])
     ld_ok = sorted([c for c in ld_candidates if c["ok"]], key=lambda c: -c["margin_m"])
     if not to_ok:
         warnings.append({"text": "起飞机场无满足裕度的跑道方向，考虑减载/减油/等待",
+                         "severity": "high"})
+    if not ld_ok:
+        warnings.append({"text": "目的机场无满足裕度的着陆方向，考虑减油/等待/备降",
                          "severity": "high"})
 
     best_to, best_ld = (to_ok[0] if to_ok else None), (ld_ok[0] if ld_ok else None)
@@ -166,7 +160,7 @@ def exec_runway(ctx, inputs, params):
 
 register(NodeDef(
     type="runway_analysis", title="跑道性能分析", category="计算",
-    description="双向起降距离、压力高度、阵风侧风(机型限)、三档道面状态；无气象降级告警",
+    description="双向起降距离、起降侧风(机型限)、压力高度、三档道面；着陆全失败发 high 告警",
     inputs=[Socket("flight", "航班信息", "flight"),
             Socket("weather", "气象报告", "weather"),
             Socket("weights", "重量数据", "weights")],

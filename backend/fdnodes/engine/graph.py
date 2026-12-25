@@ -121,7 +121,9 @@ class WorkflowGraph:
         return order
 
     # ---------- 执行 ----------
-    def run(self, ctx: ExecutionContext) -> dict:
+    def run(self, ctx: ExecutionContext, on_node=None) -> dict:
+        """on_node(nid, payload)：逐节点完成回调，供 SSE 流式回传（审查修复：
+        此前 /api/run 同步阻塞、"实时回传"不成立）。"""
         errors = self.validate()
         if errors:
             return {"ok": False, "errors": errors, "results": {}}
@@ -138,6 +140,13 @@ class WorkflowGraph:
             incoming[e["to"]].append(e)
 
         skipped = set()
+
+        def emit(nid, res):
+            if on_node:
+                on_node(nid, {"id": nid, "status": res.status,
+                              "duration_ms": res.duration_ms,
+                              "error": res.error, "logs": res.logs})
+
         for nid in order:
             node = self.nodes[nid]
             res = NodeResult(node_id=nid)
@@ -146,6 +155,7 @@ class WorkflowGraph:
             if nid in skipped:
                 res.status = "skipped"
                 res.error = "上游节点失败，本节点跳过"
+                emit(nid, res)
                 continue
 
             ndef = get_node_def(node["type"])
@@ -179,6 +189,7 @@ class WorkflowGraph:
                     res.error = f"{type(exc).__name__}: {exc}"
                     skipped.add(nid)
                 res.duration_ms = round((time.perf_counter() - t0) * 1000, 2)
+                emit(nid, res)
 
         # 只要存在 error 即整体失败；skipped 仅作为失败的下游传播标记
         ok = all(r.status == "ok" for r in results.values())
