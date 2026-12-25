@@ -132,7 +132,8 @@ def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
             continue
         b = c.get("base_ft")
         if b is not None and b < base_ceil + add_ceil:
+            # 审查修复：备降云底低于标准与目的地同条件一致 → high
             w.append({"text": f"{icao} 备降云底 {b}ft 低于备降参考云高 "
-                              f"{base_ceil + add_ceil}ft", "severity": "medium"})
+                              f"{base_ceil + add_ceil}ft", "severity": "high"})
     w += _ts_warnings(parsed.get("wx"), icao, "备降场")
     return w

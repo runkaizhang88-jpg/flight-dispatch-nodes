@@ -73,6 +73,8 @@ def exec_weight_balance(ctx, inputs, params):
         "mtow_kg": ac["mtow_kg"], "mzf_kg": ac["mzf_kg"], "mlw_kg": ac["mlw_kg"],
         "load_factor_pct": round(tow / ac["mtow_kg"] * 100, 1),
         "mac_pct": mac_pct,
+        # 审查修复：主输出内嵌 warnings，直连数据插槽也携带告警
+        "warnings": warnings,
         "balance_sheet": [
             {"item": "OEW", "kg": round(oew), "mac": oew_arm},
             {"item": "旅客", "kg": round(pax_kg),

@@ -117,6 +117,8 @@ def exec_fuel(ctx, inputs, params):
         "max_fuel_kg": ac["max_fuel_kg"],
         "wind_note": wind_note,
         "alt_note": alt_note,
+        # 审查修复：主输出内嵌 warnings，直连数据插槽也携带告警
+        "warnings": warnings,
     }
     return {"fuel": plan, "warnings": warnings,
             "logs": [f"航程油 {plan['trip_kg']}kg（{plan['trip_hours']}h{wind_note}{alt_note}）",

@@ -167,6 +167,7 @@ class WorkflowGraph:
                     res.status = "skipped"   # 上游失败 → 下游跳过（而非 error）
                     res.error = f"上游节点 {e['from']} 无有效输出，本节点跳过"
                     skipped.add(nid)
+                    emit(nid, res)   # 审查修复：skipped 也实时推送
                     break
                 inputs[e["to_socket"]] = up.outputs.get(e["from_socket"])
             else:

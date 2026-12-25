@@ -200,9 +200,18 @@ def delete_workflow(name: str):
 
 
 # ---------------- 前端静态文件 ----------------
+# 审查修复：pip 安装时 frontend 不在包内，避免 StaticFiles 启动即崩；
+# 前端需从仓库目录运行，或设置 FD_FRONTEND 指向仓库 frontend。
 @app.get("/")
 def index():
-    return FileResponse(config.FRONTEND_DIR / "index.html")
+    idx = config.FRONTEND_DIR / "index.html"
+    if not idx.exists():
+        return {"service": "FlightDispatch Nodes API",
+                "frontend": "未找到 frontend 目录（pip 安装请从仓库运行或设 FD_FRONTEND）",
+                "docs": "/docs"}
+    return FileResponse(idx)
 
 
-app.mount("/static", StaticFiles(directory=str(config.FRONTEND_DIR)), name="static")
+if config.FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(config.FRONTEND_DIR)),
+              name="static")

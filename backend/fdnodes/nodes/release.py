@@ -43,9 +43,17 @@ def exec_release(ctx, inputs, params):
     plan = f_in.get("fuel", f_in) if isinstance(f_in, dict) else (f_in or {})
     wx_full = inputs.get("wx_full") or {}
     weather_dict = wx_full.get("weather", wx_full) if isinstance(wx_full, dict) else {}
-    # 审查修复：sources 在 weather 节点完整输出(wx_full)里，此前被跳过致 provenance 恒"未连接"
-    if isinstance(wx_full, dict) and wx_full.get("sources"):
-        sources.update(wx_full["sources"])
+    # 审查修复：溯源从 _meta 或逐场 source 推导（此前恒"未连接"）
+    if isinstance(wx_full, dict):
+        if wx_full.get("sources"):
+            sources.update(wx_full["sources"])
+        meta = weather_dict.get("_meta") if isinstance(weather_dict, dict) else None
+        if isinstance(meta, dict) and meta.get("sources"):
+            sources.update(meta["sources"])
+    if isinstance(weather_dict, dict):
+        for k, v in weather_dict.items():
+            if not k.startswith("_") and isinstance(v, dict) and v.get("source"):
+                sources.setdefault(k, v["source"])
     r_in = inputs.get("route") or {}
     route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
 
@@ -74,12 +82,8 @@ def exec_release(ctx, inputs, params):
     # 审查修复：不仅查 key 存在，还查值非空（None/空字典不得算已接）；
     # notams 允许空列表（已接但无通告）。
     def _present(k):
-        if k not in inputs:
-            return False
-        v = inputs.get(k)
-        if k == "notams":
-            return True
-        return bool(v)
+        # 审查修复：已连接但告警为空列表也算"已接"；仅排除未接/None
+        return k in inputs and inputs.get(k) is not None
     missing = [k for k in CORE_INPUTS if not _present(k)]
 
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
@@ -97,6 +101,10 @@ def exec_release(ctx, inputs, params):
         decision, label = "CAUTION", "谨慎放行（附告警清单）"
     else:
         decision, label = "GO", "正常放行"
+
+    # 审查修复：气象全部为模拟数据时不得输出 GO（降级 CAUTION），避免"假数据放行"
+    if decision == "GO" and sources and all(v == "simulated" for v in sources.values()):
+        decision, label = "CAUTION", "谨慎放行（气象均为模拟数据，建议接入实况后复核）"
 
     def _status(key):
         ws = by_source.get(key, [])

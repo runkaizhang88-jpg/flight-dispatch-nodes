@@ -118,7 +118,8 @@ def test_full_chain_produces_decision(monkeypatch):
     r = _chain_graph().run(ExecutionContext())
     assert r["ok"], r["errors"]
     report = r["results"]["rl"]["outputs"]["report"]
-    assert report["decision"] in ("GO", "CAUTION", "NO-GO")
+    # 决策级断言（此前恒真条件漏测）：正常天气+正常载荷不应 NO-GO
+    assert report["decision"] in ("GO", "CAUTION"), report["decision"]
     assert len(report["checklist"]) == 6
 
 
@@ -471,3 +472,68 @@ def test_divert_uses_contingency_from_watch(monkeypatch):
     out = exec_divert(ctx, {"watch": watch, "flight": flight, "route": route}, {})
     # 500 < 1600+400 → 触发油量线，应进入改航/无可行备降分支
     assert out["divert"]["action"] in ("DIVERT", "NO-FEASIBLE-ALT")
+
+
+def test_direct_data_socket_carries_warnings(monkeypatch):
+    """#2：直连数据插槽(weights/analysis)也应携带告警，超载 500 应 NO-GO。"""
+    import fdnodes.nodes.weather_info as wmod
+
+    def good(icao):
+        raw = f"{icao} 250300Z 32005KT 9999 FEW040 00/M10 Q1020 NOSIG"
+        return {"raw": raw, "source": "simulated", "obs_time": "x",
+                "parsed": parse_metar(raw)}
+
+    monkeypatch.setattr(wmod, "fetch_many", lambda icaos: {i: good(i) for i in icaos})
+    monkeypatch.setattr(wmod, "fetch_taf", lambda icao: None)
+    g = WorkflowGraph(
+        nodes=[
+            {"id": "f", "type": "flight_input", "params": {
+                "dep": "ZBAA", "dest": "ZSSS", "aircraft": "B737-800",
+                "pax": 500, "cargo_kg": 500, "alternate": ""}},
+            {"id": "r", "type": "route_plan", "params": {}},
+            {"id": "w", "type": "weather_node", "params": {}},
+            {"id": "n", "type": "notam_node", "params": {}},
+            {"id": "fu", "type": "fuel_node", "params": {}},
+            {"id": "wb", "type": "weight_balance", "params": {}},
+            {"id": "rl", "type": "release_node", "params": {}},
+        ],
+        edges=[
+            {"from": "f", "from_socket": "flight", "to": "r", "to_socket": "flight"},
+            {"from": "f", "from_socket": "flight", "to": "w", "to_socket": "flight"},
+            {"from": "r", "from_socket": "route", "to": "w", "to_socket": "route"},
+            {"from": "f", "from_socket": "flight", "to": "n", "to_socket": "flight"},
+            {"from": "f", "from_socket": "flight", "to": "fu", "to_socket": "flight"},
+            {"from": "r", "from_socket": "route", "to": "fu", "to_socket": "route"},
+            {"from": "w", "from_socket": "weather", "to": "fu", "to_socket": "weather"},
+            {"from": "f", "from_socket": "flight", "to": "wb", "to_socket": "flight"},
+            {"from": "fu", "from_socket": "fuel", "to": "wb", "to_socket": "fuel"},
+            # 直连数据插槽（而非 warnings 口）
+            {"from": "wb", "from_socket": "weights", "to": "rl", "to_socket": "weights"},
+            {"from": "fu", "from_socket": "fuel", "to": "rl", "to_socket": "fuel_plan"},
+            {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
+            {"from": "r", "from_socket": "route", "to": "rl", "to_socket": "route"},
+            {"from": "n", "from_socket": "notams", "to": "rl", "to_socket": "notams"},
+            {"from": "f", "from_socket": "flight", "to": "rl", "to_socket": "flight"},
+        ])
+    rep = g.run(ExecutionContext())["results"]["rl"]["outputs"]["report"]
+    assert rep["decision"] == "NO-GO"          # 超载经直连插槽也应被拦截
+    assert any(w["severity"] == "high" for w in rep["warnings"])
+
+
+def test_single_bad_direction_not_global_nogo():
+    """#1：单方向尾风/侧风超限只标记该方向，不应全局 NO-GO。"""
+    from fdnodes.nodes.runway import exec_runway
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T9", "dep": ap.airport("ZBAA"), "dest": ap.airport("ZSSS"),
+              "aircraft": ap.aircraft("B737-800"), "pax": 150, "cargo_kg": 0,
+              "alternate": ""}
+    # 强风使一个方向尾风超限，但另一方向可用
+    weather = {"weather": {
+        "ZBAA": {"source": "simulated", "parsed": parse_metar("ZBAA 250300Z 36040G50KT 9999 FEW040 00/M10 Q1020 NOSIG")},
+        "ZSSS": {"source": "simulated", "parsed": parse_metar("ZSSS 250300Z 36040G50KT 9999 FEW040 00/M10 Q1020 NOSIG")}}}
+    out = exec_runway(ctx, {"flight": flight, "weather": weather}, {})
+    an = out["analysis"]
+    # 仍应推荐一个可用方向（不全局 high）
+    assert an["recommended_takeoff"] or an["recommended_landing"]
+    assert not any(w["severity"] == "high" and "方向" in w["text"] for w in out["warnings"])

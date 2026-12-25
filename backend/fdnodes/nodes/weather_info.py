@@ -50,6 +50,8 @@ def exec_weather(ctx, inputs, params):
     dest_ils = _best_ils(flight["dest"])
 
     for icao, m in weather.items():
+        if icao.startswith("_"):      # 跳过 _meta 等非机场键
+            continue
         sources[icao] = m["source"]
         p = m["parsed"]
         if m["source"] == "simulated":
@@ -140,6 +142,11 @@ def exec_weather(ctx, inputs, params):
                 warnings.append({"text": f"{extra}（{phase}）TAF 窗口内预报恶劣天气 "
                                          f"(TS={a['has_ts']}, vis={a['worst_visibility_m']})",
                                  "severity": "medium"})
+
+    # 审查修复：把溯源/ TAF 评估内嵌进 weather 主输出(_meta)，
+    # 使直连 weather 插槽的下游（release）也能正确溯源
+    weather["_meta"] = {"sources": sources, "taf_assess": taf_assess_all,
+                        "alternate_icao": alt_ap["icao"] if alt_ap else None}
 
     return {"weather": weather, "taf": taf, "taf_all": taf_all,
             "taf_assess": assess,

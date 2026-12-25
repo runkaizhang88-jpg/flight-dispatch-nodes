@@ -85,14 +85,21 @@ def exec_runway(ctx, inputs, params):
             avail_to = rwy["length_m"] - rwy.get("displaced_threshold_m", 0)
             margin = avail_to - d
             ok = margin >= min_margin
+            # 审查修复：单方向超限只标记该方向不可用（medium），不全局 high；
+            # 仅当"无任何可用方向"才 high（见下方汇总）。
             if xw > xwind_hard:
                 ok = False
                 warnings.append({"text": f"{rwy['name']} 方向{heading:03d}° 侧风 {xw}kt "
                                          f"超机型硬限 {xwind_hard}kt，该方向不可用",
-                                 "severity": "high"})
+                                 "severity": "medium"})
             elif xw > xwind_soft:
                 warnings.append({"text": f"{rwy['name']} 方向{heading:03d}° 侧风 {xw}kt "
                                          f"超软限 {xwind_soft}kt，需谨慎",
+                                 "severity": "low"})
+            if hw is not None and hw < -config.TAILWIND_MAX_KT:
+                ok = False
+                warnings.append({"text": f"{rwy['name']} 方向{heading:03d}° 起飞尾风 "
+                                         f"{-hw:.0f}kt 超限 {config.TAILWIND_MAX_KT}kt，该方向不可用",
                                  "severity": "medium"})
             to_candidates.append({"runway": rwy["name"], "heading": heading,
                                   "length_m": rwy["length_m"], "takeoff_dist_m": d,
@@ -132,15 +139,16 @@ def exec_runway(ctx, inputs, params):
             if xw > xwind_hard:
                 ok = False
                 warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
-                                         f"{xw}kt 超硬限 {xwind_hard}kt", "severity": "high"})
+                                         f"{xw}kt 超硬限 {xwind_hard}kt，该方向不可用",
+                                 "severity": "medium"})
             elif xw > xwind_soft:
                 warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
-                                         f"{xw}kt 超软限 {xwind_soft}kt", "severity": "medium"})
+                                         f"{xw}kt 超软限 {xwind_soft}kt", "severity": "low"})
             if hw is not None and hw < -config.TAILWIND_MAX_KT:
                 ok = False
                 warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 尾风 "
-                                         f"{-hw:.0f}kt 超限 {config.TAILWIND_MAX_KT}kt",
-                                 "severity": "high"})
+                                         f"{-hw:.0f}kt 超限 {config.TAILWIND_MAX_KT}kt，该方向不可用",
+                                 "severity": "medium"})
             ld_candidates.append({"runway": rwy["name"], "heading": heading,
                                   "length_m": rwy["length_m"], "landing_dist_m": d,
                                   "margin_m": margin, "headwind_kt": hw,
@@ -169,6 +177,8 @@ def exec_runway(ctx, inputs, params):
                                     if best_to else None),
             "recommended_landing": (f"{best_ld['runway']} / {best_ld['heading']:03d}°"
                                     if best_ld else None),
+            # 审查修复：主输出内嵌 warnings，直连数据插槽也携带告警
+            "warnings": warnings,
         },
         "warnings": warnings,
         "logs": [f"推荐起飞 {best_to['runway'] if best_to else '无'}"

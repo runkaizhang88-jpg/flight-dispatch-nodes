@@ -113,15 +113,18 @@ def parse_metar(raw: str) -> dict:
                len(tokens))
     cur, trend = tokens[:cut], tokens[cut:]
 
-    for t in cur:  # 能见度：米制 3-4 位 / 英制 SM / 分式 SM（1/2SM、1/4SM）
+    for i, t in enumerate(cur):  # 能见度：米制/英制 SM/分式 SM（含 M 前缀、"1 1/2SM"）
         m = re.match(r"^(\d{3,4})$", t)
         if m and 100 <= int(t) <= 9999:
             out["visibility_m"] = 10000 if t == "9999" else int(t)
             break
-        m = re.match(r"^(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
-        if m:
-            v = m.group(1)
+        ms = re.match(r"^M?(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
+        if ms:
+            v = ms.group(1)
             sm = (int(v.split("/")[0]) / int(v.split("/")[1])) if "/" in v else float(v)
+            # 审查修复："1 1/2SM" 的整数部分在前一个 token
+            if i > 0 and re.match(r"^\d+$", cur[i - 1]):
+                sm += int(cur[i - 1])
             out["visibility_m"] = round(sm * 1609)
             break
 
@@ -153,6 +156,10 @@ def parse_metar(raw: str) -> dict:
             out["clouds"].append({"cover": cov, "layer": m.group(1),
                                   "is_ceiling": m.group(1) in ("BKN", "OVC"),
                                   "base_ft": int(m.group(2)) * 100 if m.group(2) else None})
+    # 审查修复：独立的 CB/TCU token（如 "FEW012 CB"）附加到上一层云
+    for t in cur:
+        if t in ("CB", "TCU") and out["clouds"]:
+            out["clouds"][-1]["cover"] += " 积雨云" if t == "CB" else " TCU"
 
     for t in cur:  # 温露点
         m = re.match(r"^(M?)(\d{2})/(M?)(\d{2})$", t)
@@ -205,14 +212,29 @@ def surface_state(parsed: dict) -> str:
 
 
 def _taf_dt(digit: str):
-    """DDHH 或 DDHHMM → aware datetime（按当前年月重建，见模块文档局限）。"""
+    """DDHH 或 DDHHMM → aware datetime。
+
+    审查修复：按当前年月重建并做跨月回绕（月末/月初 TAF 不再错判到错误月份）。
+    """
     now = datetime.now(timezone.utc)
     try:
         dd, hh = int(digit[:2]), int(digit[2:4])
         mm = int(digit[4:6]) if len(digit) >= 6 else 0
-        return datetime(now.year, now.month, dd, hh, mm, tzinfo=timezone.utc)
     except ValueError:
         return None
+    best = None
+    for off in (-1, 0, 1):
+        m = now.month + off
+        y = now.year + (now.month + off - 1) // 12
+        m = ((m - 1) % 12) + 1
+        try:
+            cand = datetime(y, m, dd, hh, mm, tzinfo=timezone.utc)
+        except ValueError:
+            continue
+        if best is None or abs((cand - now).total_seconds()) < \
+                abs((best - now).total_seconds()):
+            best = cand
+    return best
 
 
 def parse_taf(raw: str) -> dict:
