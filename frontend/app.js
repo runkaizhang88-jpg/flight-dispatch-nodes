@@ -1,5 +1,5 @@
 /* 签派节点系统前端 —— 参考 ComfyUI 交互：节点库、拖拽连线、参数面板、执行反馈。
- * v1.4.0：SSE 流式逐节点回传、状态色分级、可视化/可操作化升级
+ * v1.6.0：SSE 流式逐节点回传、状态色分级、可视化/可操作化升级
  * （视图控制、节点库搜索+拖放、节点复制、连线提示与高亮、放行单可视化、HUD）。 */
 "use strict";
 
@@ -443,7 +443,10 @@ function renderParams() {
   box.innerHTML = html;
   box.querySelectorAll("[data-w]").forEach((inp) => {
     inp.addEventListener("change", () => {
-      node.params[inp.dataset.w] = inp.type === "number" ? Number(inp.value) : inp.value;
+      // 审查修复：数字框清空应为 null（走默认/85%客座），而非 Number("")=0
+      node.params[inp.dataset.w] = inp.type === "number"
+        ? (inp.value === "" ? null : Number(inp.value))
+        : inp.value;
     });
   });
 }

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """节点：飞行任务输入（OBT 时间轴 + 载荷规范化）。"""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ..engine.registry import NodeDef, Socket, Widget, register
 
@@ -33,8 +33,10 @@ def exec_flight_input(ctx, inputs, params):
     std_utc = None
     if flight_date and std:
         try:
-            local = datetime.strptime(f"{flight_date} {std}", "%Y-%m-%d %H%M")
-            std_utc = local - timedelta(hours=8)   # 北京时→UTC（演示固定 +8）
+            # 审查修复：必须带时区（aware），否则与 TAF 分段比较抛 TypeError
+            local = datetime.strptime(f"{flight_date} {std}", "%Y-%m-%d %H%M") \
+                .replace(tzinfo=timezone(timedelta(hours=8)))
+            std_utc = local.astimezone(timezone.utc)
         except ValueError:
             raise ValueError(f"STD 格式应为 HHMM，收到 '{std}'")
 

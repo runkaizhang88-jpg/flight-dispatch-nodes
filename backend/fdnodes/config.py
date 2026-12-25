@@ -37,9 +37,9 @@ WATCH_TAXI_MIN = float(os.getenv("FD_WATCH_TAXI_MIN", "15"))
 # 起飞最低（121.667 未公布时）：双发/三发及以上
 DEP_VIS_TWIN_M = int(os.getenv("FD_DEP_VIS_TWIN", "1600"))
 DEP_VIS_TRIPLE_M = int(os.getenv("FD_DEP_VIS_TRIPLE", "800"))
-# CAT II 档（121.643(e)(1)/进近）：云高≥90m(300ft)、VIS/RVR≥1200m
-ALT_VIS_CAT2_M = int(os.getenv("FD_ALT_VIS_CAT2", "1200"))
-ALT_CEIL_CAT2_FT = int(os.getenv("FD_ALT_CEIL_CAT2", "300"))
+# CAT II 档：最低应低于 CAT I（审查修复：此前 1200/300 比 CAT I 550/200 更严，方向反了）
+ALT_VIS_CAT2_M = int(os.getenv("FD_ALT_VIS_CAT2", "300"))
+ALT_CEIL_CAT2_FT = int(os.getenv("FD_ALT_CEIL_CAT2", "100"))
 # 备降加档：≥2 套不同跑道进近设施（+800m/+200ft）
 ALT_VIS_ADD2_M = int(os.getenv("FD_ALT_VIS_ADD2", "800"))
 ALT_CEIL_ADD2_FT = int(os.getenv("FD_ALT_CEIL_ADD2", "200"))

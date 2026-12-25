@@ -18,7 +18,8 @@ SOURCE_CHECK = {
     "weights": "重量限制",
     "analysis": "跑道性能",
 }
-CORE_INPUTS = ("flight", "fuel_plan", "weights", "analysis")
+# 审查修复：门禁补 weather(wx_full) 与 notams，漏接不得输出 GO
+CORE_INPUTS = ("flight", "fuel_plan", "weights", "analysis", "wx_full", "notams")
 
 
 def _norm(w):
@@ -41,6 +42,9 @@ def exec_release(ctx, inputs, params):
     plan = f_in.get("fuel", f_in) if isinstance(f_in, dict) else (f_in or {})
     wx_full = inputs.get("wx_full") or {}
     weather_dict = wx_full.get("weather", wx_full) if isinstance(wx_full, dict) else {}
+    # 审查修复：sources 在 weather 节点完整输出(wx_full)里，此前被跳过致 provenance 恒"未连接"
+    if isinstance(wx_full, dict) and wx_full.get("sources"):
+        sources.update(wx_full["sources"])
     r_in = inputs.get("route") or {}
     route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
 

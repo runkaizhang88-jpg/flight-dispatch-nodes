@@ -91,8 +91,9 @@ def check_approach(parsed: dict, icao: str, ils_cat: str = "CAT I") -> list:
             continue          # 仅 BKN/OVC 构成云底高
         b = c.get("base_ft")
         if b is not None and b < base_ceil:
+            # 审查修复：云底低于最低标准属 minima 违规 → high（此前 medium 只到 CAUTION）
             w.append({"text": f"{icao} 云底 {b}ft 低于参考云高 {base_ceil}ft",
-                      "severity": "medium"})
+                      "severity": "high"})
     return w
 
 

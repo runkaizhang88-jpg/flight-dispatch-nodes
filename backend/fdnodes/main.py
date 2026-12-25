@@ -33,7 +33,7 @@ logger = logging.getLogger("fd.nodes")
 
 config.WORKFLOW_DIR.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="FlightDispatch Nodes", version="1.4.0",
+app = FastAPI(title="FlightDispatch Nodes", version="1.6.0",
               description="Node-graph flight dispatch workflow engine")
 
 _ctx = ExecutionContext()

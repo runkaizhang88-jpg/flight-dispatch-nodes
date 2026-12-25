@@ -70,6 +70,7 @@ def _chain_graph(pax=150):
                         "alternate": ""}},
             {"id": "r", "type": "route_plan", "params": {}},
             {"id": "w", "type": "weather_node", "params": {}},
+            {"id": "n", "type": "notam_node", "params": {}},
             {"id": "fu", "type": "fuel_node", "params": {}},
             {"id": "wb", "type": "weight_balance", "params": {}},
             {"id": "ra", "type": "runway_analysis", "params": {}},
@@ -95,6 +96,8 @@ def _chain_graph(pax=150):
             {"from": "ra", "from_socket": "warnings", "to": "rl", "to_socket": "analysis"},
             {"from": "f", "from_socket": "flight", "to": "rl", "to_socket": "flight"},
             {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
+            {"from": "f", "from_socket": "flight", "to": "n", "to_socket": "flight"},
+            {"from": "n", "from_socket": "notams", "to": "rl", "to_socket": "notams"},
         ])
 
 
@@ -157,15 +160,16 @@ def test_metar_tempo_not_merged_into_current(monkeypatch):
     assert any("雷暴" in w for w in p["tempo"][0]["wx"])
 
     # TAF 窗口：以分段自身时间为基准（与时钟无关），雷暴在 TEMPO 子组。
-    raw = ("ZSSS 250230Z 250300 251200 33005MPS 9999 FEW030 "
-           "TEMPO 2504000800 TSRA FM250800 33006MPS 9999 NOSIG")
+    # 对齐真实 rawTAF 格式（DDHH/DDHH 有效期 + TEMPO 时段 + FMddhhmm）。
+    raw = ("TAF ZSSS 250230Z 2503/2512 33005MPS 9999 FEW030 "
+           "TEMPO 2504/2508 1200 TSRA FM250800 33006MPS 9999 NOSIG")
     taf = parse_taf(raw)
     import datetime as _dt
     p0, p1 = taf["periods"][0], taf["periods"][1]
     assert p0["start"] is not None and p1["start"] is not None  # 时间解析修复
     # 窗口覆盖首段（含 TEMPO 雷暴/低能见度）→ 触发
     wA = taf_window_assess(taf, p0["start"], p0["end"])
-    assert wA["has_ts"] is True and wA["worst_visibility_m"] == 800
+    assert wA["has_ts"] is True and wA["worst_visibility_m"] == 1200
     # 窗口仅覆盖 FM 后段 → 不触发雷暴、能见度 10000
     wB = taf_window_assess(taf, p1["start"] + _dt.timedelta(minutes=1),
                            p1["start"] + _dt.timedelta(hours=2))
@@ -273,6 +277,7 @@ def _mk(icao, icao2):
                         "alternate": ""}},
             {"id": "r", "type": "route_plan", "params": {}},
             {"id": "w", "type": "weather_node", "params": {}},
+            {"id": "n", "type": "notam_node", "params": {}},
             {"id": "fu", "type": "fuel_node", "params": {}},
             {"id": "wb", "type": "weight_balance", "params": {}},
             {"id": "ra", "type": "runway_analysis", "params": {}},
@@ -298,6 +303,8 @@ def _mk(icao, icao2):
             {"from": "ra", "from_socket": "warnings", "to": "rl", "to_socket": "analysis"},
             {"from": "f", "from_socket": "flight", "to": "rl", "to_socket": "flight"},
             {"from": "w", "from_socket": "weather", "to": "rl", "to_socket": "wx_full"},
+            {"from": "f", "from_socket": "flight", "to": "n", "to_socket": "flight"},
+            {"from": "n", "from_socket": "notams", "to": "rl", "to_socket": "notams"},
         ])
 
 
@@ -353,3 +360,66 @@ def test_weight_without_fuel_warns():
               "alternate": ""}
     out = exec_weight_balance(ctx, {"flight": flight}, {})
     assert any(w["severity"] == "high" for w in out["warnings"])
+
+
+# ---------------- v1.6.0 第五轮审查修复测试 ----------------
+def test_cruise_level_east_west_tables():
+    """#1：东行 0-179° 用东行表，西行 180-359° 用西行表（不再奇偶劈分）。"""
+    from fdnodes.nodes.common import cruise_level_for, EAST_LEVELS, WEST_LEVELS
+    fe, ae = cruise_level_for(155, 616)      # ZBAA→ZSSS 东行
+    assert ae in EAST_LEVELS and ae not in WEST_LEVELS
+    fw, aw = cruise_level_for(338, 616)      # ZSSS→ZBAA 西行
+    assert aw in WEST_LEVELS and aw not in EAST_LEVELS
+    # 190° 西行长航线不得落回东行层 11300
+    _, aw2 = cruise_level_for(190, 1077)
+    assert aw2 in WEST_LEVELS
+
+
+def test_taf_real_format_parse():
+    """#3：对齐真实 rawTAF（TAF/icao/issued/DDHH/DDHH、TEMPO 时段）。"""
+    from fdnodes.services.weather import parse_taf
+    raw = ("TAF ZBAA 202102Z 2100/2206 36004MPS 9999 FEW030 "
+           "TEMPO 2104/2108 1200 TSRA BKN010")
+    taf = parse_taf(raw)
+    assert taf["valid_from"] is not None and taf["valid_to"] is not None
+    p0 = taf["periods"][0]
+    assert p0["vis"] == 10000
+    assert p0["tempo"] and p0["tempo"][0]["vis"] == 1200
+    assert any("雷暴" in w or "雨" in w for w in p0["tempo"][0]["wx"])
+
+
+def test_std_utc_is_aware():
+    """#2：std_utc 必须带时区，否则与 TAF 比较抛 TypeError。"""
+    from fdnodes.nodes.flight_input import exec_flight_input
+    ctx = ExecutionContext()
+    out = exec_flight_input(ctx, {}, {"dep": "ZBAA", "dest": "ZSSS",
+                                      "aircraft": "B737-800",
+                                      "flight_date": "2026-01-01", "std": "0800"})
+    assert out["flight"]["std_utc"].tzinfo is not None
+
+
+def test_release_missing_weather_notam_no_go():
+    """#4：漏接气象/NOTAM 不得输出 GO。"""
+    from fdnodes.nodes.release import exec_release
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T5", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 100, "cargo_kg": 0, "alternate": ""}
+    out = exec_release(ctx, {"flight": flight}, {})
+    rep = out["report"]
+    assert rep["decision"] == "NO-GO"
+    assert "不完整" in rep["label"]
+
+
+def test_override_alternate_used_for_fuel():
+    """#6：手填备降场 ZBAD 必须按 ZBAD 计油，不被最远备降场替换。"""
+    from fdnodes.nodes.fuel import exec_fuel
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "T6", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 150, "cargo_kg": 500, "alternate": ""}
+    route = {"route": {"distance_nm": 616, "alternates_dest": ["ZSPD", "ZBAD"]}}
+    out = exec_fuel(ctx, {"flight": flight, "route": route}, {"alternate": "ZBAD"})
+    assert out["fuel"]["alternate_icao"] == "ZBAD"

@@ -198,71 +198,101 @@ def surface_state(parsed: dict) -> str:
     return "dry"
 
 
+def _taf_dt(digit: str):
+    """DDHH 或 DDHHMM → aware datetime（按当前年月重建，见模块文档局限）。"""
+    now = datetime.now(timezone.utc)
+    try:
+        dd, hh = int(digit[:2]), int(digit[2:4])
+        mm = int(digit[4:6]) if len(digit) >= 6 else 0
+        return datetime(now.year, now.month, dd, hh, mm, tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
 def parse_taf(raw: str) -> dict:
-    """TAF 结构化解析：按 FM/BECMG 分段 + TEMPO 子组，保留 DDHHMM 时间。"""
+    """TAF 结构化解析，对齐 aviationweather.gov 真实 rawTAF 格式。
+
+    真实布局: TAF <icao> <issued DDHHMMZ> <vfrom DDHH>/<vto DDHH> <条件…>
+    审查修复：此前把 tokens[1..3] 当发布/起/止，与真实格式不符；现定位
+    DDHH/DDHH 有效期 token，TEMPO/BECMG/FM 分段，解析 CAVOK/风/云/能见度。
+    """
     tokens = raw.split()
-    if len(tokens) < 4:
+    if len(tokens) < 5:
         return {"periods": [], "valid_from": None, "valid_to": None, "raw": raw}
-    issued, vfrom, vto = tokens[1], tokens[2], tokens[3]
 
-    def _dt(hhmm: str):
-        """DDHHMM → datetime（按当前年月重建，见模块文档局限）。"""
-        now = datetime.now(timezone.utc)
-        try:
-            return datetime(now.year, now.month, int(hhmm[:2]),
-                            int(hhmm[2:4]), int(hhmm[4:6]), tzinfo=timezone.utc)
-        except ValueError:
-            return None
+    # 定位有效期 token（DDHH/DDHH）
+    vi = next((i for i, t in enumerate(tokens)
+               if re.match(r"^\d{4}/\d{4}$", t)), None)
+    if vi is None:
+        return {"periods": [], "valid_from": None, "valid_to": None, "raw": raw}
+    vfrom, vto = tokens[vi].split("/")
+    issued = tokens[vi - 1] if vi >= 1 else None
+    base = _taf_dt(vfrom) or datetime.now(timezone.utc)
 
-    # vfrom/vto 形如 250300（DDHHMM，无 Z），审查修复：此前误切 [2:] 致解析恒为 None
-    base = _dt(vfrom) or datetime.now(timezone.utc)
-    periods = [{"start": base, "end": None, "vis": None, "wx": [], "tempo": []}]
+    periods = [{"start": base, "end": None, "vis": None, "wx": [],
+                "clouds": [], "tempo": []}]
     cur = periods[0]
-    i = 4
+    i = vi + 1
     while i < len(tokens):
-        t = tokens[i]
-        if t == "TEMPO" and i + 1 < len(tokens):
-            m = re.match(r"^(\d{6})(\d{4})$", tokens[i + 1])   # DDHHMM+能见度
-            if m:
-                cur["tempo"].append({"vis": 10000 if m.group(2) == "9999"
-                                     else int(m.group(2)), "wx": []})
-                i += 2
-                continue
-            if re.match(r"^\d{4}", tokens[i + 1]):
-                cur["tempo"].append({"vis": None, "wx": []})
-                i += 1
-                continue
-        mm = re.match(r"^(FM|BECMG)(\d{6})$", t)
-        if mm:
-            hhmm = mm.group(2)
-        elif t in ("FM", "BECMG") and i + 1 < len(tokens) \
-                and re.match(r"^\d{6}$", tokens[i + 1]):
-            hhmm = tokens[i + 1]
-            i += 1
-        else:
-            hhmm = None
-        if hhmm:
-            new_start = _dt(hhmm) or base
-            cur["end"] = new_start          # 前一段有效期止于 FM/BECMG 开始
-            cur = {"start": new_start, "end": None, "vis": None,
-                   "wx": [], "tempo": []}
+        t = tokens[i].upper().rstrip("=")
+        mg = re.match(r"^(FM|BECMG)(\d{6})$", t)   # 连写 FMddhhmm
+        if mg:
+            start = _taf_dt(mg.group(2))
+            cur["end"] = start or cur["end"]
+            cur = {"start": start or base, "end": None, "vis": None,
+                   "wx": [], "clouds": [], "tempo": []}
             periods.append(cur)
             i += 1
             continue
+        if t in ("TEMPO", "BECMG", "FM") and i + 1 < len(tokens):
+            rng = tokens[i + 1]
+            start = None
+            if "/" in rng:
+                a, b = rng.split("/")
+                start = _taf_dt(a)
+                if t != "TEMPO":
+                    cur["end"] = start or cur["end"]
+            elif re.match(r"^\d{6}$", rng):
+                start = _taf_dt(rng)
+                if t != "TEMPO":
+                    cur["end"] = start or cur["end"]
+            if t == "TEMPO":
+                cur["tempo"].append({"vis": None, "wx": [], "start": start})
+                i += 2
+                continue
+            cur = {"start": start or base, "end": None, "vis": None,
+                   "wx": [], "clouds": [], "tempo": []}
+            periods.append(cur)
+            i += 2
+            continue
+        if t == "CAVOK":
+            cur["vis"] = 10000
+            i += 1
+            continue
+        m = re.match(r"^(\d)(\d{3})$", t)   # 风 dddff(Gff)KT/MPS
+        if m and (t.endswith("KT") or t.endswith("MPS")):
+            i += 1
+            continue
+        m = re.match(r"^(FEW|SCT|BKN|OVC)(\d{3})$", t)
+        if m:
+            cur["clouds"].append({"layer": m.group(1),
+                                  "base_ft": int(m.group(2)) * 100})
+            i += 1
+            continue
         m4 = re.match(r"^(\d{4})$", t)
-        if m4 and cur["vis"] is None and 100 <= int(t) <= 9999:
-            cur["vis"] = 10000 if t == "9999" else int(t)
-        elif _is_wx_token(t):
+        if m4 and 100 <= int(t) <= 9999:
+            (cur["tempo"][-1] if cur["tempo"] else cur)["vis"] = \
+                10000 if t == "9999" else int(t)
+            i += 1
+            continue
+        if _is_wx_token(t):
             d = translate_wx(t)
             if d:
-                if cur["tempo"]:
-                    cur["tempo"][-1]["wx"].append(d)
-                else:
-                    cur["wx"].append(d)
+                (cur["tempo"][-1] if cur["tempo"] else cur)["wx"].append(d)
         i += 1
-    periods[-1]["end"] = _dt(vto)
-    return {"periods": periods,
-            "valid_from": _dt(vfrom), "valid_to": _dt(vto),
+    periods[-1]["end"] = _taf_dt(vto)
+    return {"periods": periods, "issued": issued,
+            "valid_from": _taf_dt(vfrom), "valid_to": _taf_dt(vto),
             "raw": raw}
 
 
@@ -365,26 +395,53 @@ def fetch_many(icaos: list) -> dict:
         return dict(zip(icaos, ex.map(fetch_metar, icaos)))
 
 
+# 审查修复：模拟 METAR 按纬度/季节气候化，避免"广州抽到 -15℃ 下雪"等失真
+_LAT_MAP = {"ZBAA": 40.1, "ZBAD": 39.5, "ZSSS": 31.2, "ZSPD": 31.1,
+            "ZGGG": 23.4, "ZGSZ": 22.6, "ZUUU": 30.6, "ZPPP": 25.1}
+
+
+def _climate(icao: str, month: int):
+    lat = _LAT_MAP.get(icao.upper(), 30)
+    winter = month in (12, 1, 2)
+    summer = month in (6, 7, 8)
+    if lat < 25:                      # 华南/热带
+        lo, hi = (12, 22) if winter else (24, 36)
+        foggy = not summer
+    elif lat < 40:                    # 华东/华中
+        lo, hi = (0, 12) if winter else (24, 35)
+        foggy = winter
+    else:                             # 华北
+        lo, hi = (-8, 4) if winter else (22, 34)
+        foggy = winter
+    return lo, hi, foggy
+
+
 def simulate_metar(icao: str) -> str:
+    now = time.gmtime()
     rng = random.Random(f"{icao}-{time.strftime('%Y%m%d%H')}")
+    lo, hi, foggy = _climate(icao, now.tm_mon)
     dir_ = rng.choice([0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330])
     spd = rng.randint(2, 22)
     gust = f"G{spd + rng.randint(5, 18):02d}" if rng.random() < 0.3 else ""
-    vis = rng.choice(["9999", "9999", "9999", "8000", "6000", "4000", "2500", "1200", "800"])
+    vis = rng.choice(["9999", "9999", "9999", "9999", "8000", "6000", "4000", "2500"])
+    if foggy and rng.random() < 0.25:
+        vis = rng.choice(["1200", "800"])
     wx = ""
     if int(vis) <= 1000:
-        wx = rng.choice(["FG", "BR", "RA", "-RA"])
+        wx = rng.choice(["FG", "BR"])
     elif int(vis) <= 4000:
         wx = rng.choice(["BR", "HZ", "-SHRA"])
+    temp = rng.randint(lo, hi)
+    if temp <= 0 and int(vis) <= 2500 and rng.random() < 0.2:
+        wx = "SN"
     cloud = rng.choice(["FEW040", "SCT025 BKN060", "BKN015", "OVC008", "NSC", "FEW012 CB"])
-    temp = rng.randint(-15, 32)
     t = f"M{abs(temp):02d}" if temp < 0 else f"{temp:02d}"
     d = temp - rng.randint(1, 12)
     dt = f"M{abs(d):02d}" if d < 0 else f"{d:02d}"
     qnh = rng.randint(995, 1035)
     wind = f"{dir_:03d}{spd:02d}{gust}KT" if spd >= 3 else f"{dir_:03d}0{spd}KT"
     # 合法时间组 DDHHMMZ
-    return (f"{icao} {time.strftime('%d%H%MZ', time.gmtime())} {wind} {vis} "
+    return (f"{icao} {time.strftime('%d%H%MZ', now)} {wind} {vis} "
             f"{wx} {cloud} {t}/{dt} Q{qnh} NOSIG").replace("  ", " ").strip()
 
 

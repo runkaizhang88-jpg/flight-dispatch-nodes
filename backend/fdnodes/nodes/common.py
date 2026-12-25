@@ -26,20 +26,22 @@ def initial_bearing(a, b):
     return math.degrees(math.atan2(y, x)) % 360
 
 
-# 中国境内公制 RVSM 高度层（300/600m 间隔），审查修复：不再用 FL×30.48 换算
-METRIC_LEVELS = [8900, 9500, 10100, 10700, 11300, 11900, 12500]
+# 中国境内公制 RVSM 高度层，东/西行各一套（审查修复：此前单表+奇偶劈分错误）
+EAST_LEVELS = [8900, 9500, 10100, 10700, 11300, 11900, 12500]
+WEST_LEVELS = [9200, 9800, 10400, 11000, 11600, 12200]
 
 
 def cruise_level_for(bearing_deg, dist_nm):
-    """公制 RVSM 高度层 + 半球规则（东行奇数档、西行偶数档）；返回 (FL参考, 公制米)。
+    """公制 RVSM 高度层；返回 (FL参考, 公制米)。
 
-    审查修复：此前用 FL330/340×30.48 得 10060/10360m，非中国有效高度层。
-    现从真实公制高度层表中按航程段+方位选取。
+    审查修复：东行=磁航迹 0°–179°（此前误用 90–270），西行=180°–359°；
+    东/西行使用各自的高度层表，不再按索引奇偶劈分。
     """
-    east = 90 <= bearing_deg % 360 <= 270
-    band = METRIC_LEVELS[:4] if dist_nm < 700 else METRIC_LEVELS[3:]
-    cand = [l for i, l in enumerate(band) if (i % 2 == 1) == east]
-    alt_m = cand[0] if cand else band[0]
+    brg = bearing_deg % 360
+    east = brg < 180                      # 0–179 东行
+    levels = EAST_LEVELS if east else WEST_LEVELS
+    idx = 1 if dist_nm < 700 else min(len(levels) - 1, 3)
+    alt_m = levels[idx]
     fl = round(alt_m / 30.48 / 10) * 10
     return fl, alt_m
 

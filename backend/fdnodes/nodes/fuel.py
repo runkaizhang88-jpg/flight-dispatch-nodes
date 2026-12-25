@@ -52,13 +52,17 @@ def exec_fuel(ctx, inputs, params):
             raise ValueError(f"手填备降场 {override} 不在数据库中，请核实 ICAO")
     if alt_ap is None:
         alt_ap = pick_alternate(ctx, flight, route, inputs.get("weather"))
-    far_ap, far_dist = alt_ap, 0.0
-    for a in (route.get("alternates_dest") or []):
-        ap = ctx.data.airport(a)
-        if ap and ap["icao"] not in (flight["dep"]["icao"], flight["dest"]["icao"]):
-            d = haversine_nm(flight["dest"], ap) * config.ALTERNATE_DETOUR
-            if d > far_dist:
-                far_dist, far_ap = d, ap
+    # 审查修复：手填备降场优先且只用它计油；未手填才在航路备降场中取最远者
+    if override:
+        far_ap, far_dist = alt_ap, haversine_nm(flight["dest"], alt_ap) * config.ALTERNATE_DETOUR
+    else:
+        far_ap, far_dist = alt_ap, 0.0
+        for a in (route.get("alternates_dest") or []):
+            ap = ctx.data.airport(a)
+            if ap and ap["icao"] not in (flight["dep"]["icao"], flight["dest"]["icao"]):
+                d = haversine_nm(flight["dest"], ap) * config.ALTERNATE_DETOUR
+                if d > far_dist:
+                    far_dist, far_ap = d, ap
     alt_fuel, alt_note = 0.0, ""
     if far_ap:
         ad = far_dist or haversine_nm(flight["dest"], far_ap) * config.ALTERNATE_DETOUR

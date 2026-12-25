@@ -48,8 +48,9 @@ def exec_weather(ctx, inputs, params):
         sources[icao] = m["source"]
         p = m["parsed"]
         if m["source"] == "simulated":
+            # 审查修复：模拟标注降为 low（信息性），离线/接口失败时不再必然 CAUTION
             warnings.append({"text": f"{icao} 使用模拟气象，非实况数据",
-                             "severity": "medium"})
+                             "severity": "low"})
         if p.get("wind_gust_kt") and p["wind_gust_kt"] > 30:
             warnings.append({"text": f"{icao} 阵风 {p['wind_gust_kt']}kt，注意风切变",
                              "severity": "medium"})
@@ -84,12 +85,20 @@ def exec_weather(ctx, inputs, params):
             if assess["has_ts"]:
                 warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口内 TAF 预报雷暴",
                                  "severity": "high"})
-            if assess["worst_visibility_m"] is not None and \
-                    assess["worst_visibility_m"] < config.DEST_VIS_MED_M:
+            wv = assess["worst_visibility_m"]
+            if wv is not None and wv < config.DEST_VIS_M:
+                # 审查修复：TAF 预报低于落地最低标准 → high（此前 medium 只到 CAUTION）
                 warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口内 TAF 最差能见度 "
-                                         f"{assess['worst_visibility_m']}m",
-                                 "severity": "medium"})
-            if assess["tempo_low"]:
+                                         f"{wv}m 低于落地最低标准",
+                                 "severity": "high"})
+            elif wv is not None and wv < config.DEST_VIS_MED_M:
+                warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口内 TAF 最差能见度 "
+                                         f"{wv}m", "severity": "medium"})
+            if any(v < config.DEST_VIS_M for v in assess["tempo_low"]):
+                warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口 TEMPO 低能见度 "
+                                         f"{assess['tempo_low']} 低于落地最低标准",
+                                 "severity": "high"})
+            elif assess["tempo_low"]:
                 warnings.append({"text": f"{flight['dest']['icao']} ETA 窗口 TEMPO 低能见度 "
                                          f"{assess['tempo_low']}",
                                  "severity": "medium"})
