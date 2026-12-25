@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """节点：油量计算（CCAR-121.657/663 教学简化）。
 
-审查修复：
+审查修复（v1.5.0）：
   · weather 插槽真实生效：备降场选择按 ETA 前实况/预报评分（121.639 思想）；
-  · 手填备降场 ICAO 不存在时直接报错，不再静默替换成自动选择。
+  · 手填备降场 ICAO 不存在时直接报错，不再静默替换；
+  · 备降燃油覆盖放行单所列"最远"备降场（此前按最近选场计油）；
+  · 最后储备按型别流量×预计落地重量修正（教学简化，非纯型别常数）。
 """
 from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
@@ -41,7 +43,7 @@ def exec_fuel(ctx, inputs, params):
     pct = float(params.get("contingency_pct") or config.CONTINGENCY_PCT)
     contingency = max(trip * pct / 100, config.CONTINGENCY_MIN_H * holding)
 
-    # 121.657(b)(4): 备降场选择（weather 插槽参与评分）+ 复飞/进近相因子
+    # 121.657(b)(4): 备降场选择（weather 评分）；燃油须覆盖最远备降场
     override = (params.get("alternate") or "").upper()
     alt_ap = None
     if override:
@@ -50,18 +52,28 @@ def exec_fuel(ctx, inputs, params):
             raise ValueError(f"手填备降场 {override} 不在数据库中，请核实 ICAO")
     if alt_ap is None:
         alt_ap = pick_alternate(ctx, flight, route, inputs.get("weather"))
+    far_ap, far_dist = alt_ap, 0.0
+    for a in (route.get("alternates_dest") or []):
+        ap = ctx.data.airport(a)
+        if ap and ap["icao"] not in (flight["dep"]["icao"], flight["dest"]["icao"]):
+            d = haversine_nm(flight["dest"], ap) * config.ALTERNATE_DETOUR
+            if d > far_dist:
+                far_dist, far_ap = d, ap
     alt_fuel, alt_note = 0.0, ""
-    if alt_ap:
-        ad = haversine_nm(flight["dest"], alt_ap) * config.ALTERNATE_DETOUR
+    if far_ap:
+        ad = far_dist or haversine_nm(flight["dest"], far_ap) * config.ALTERNATE_DETOUR
         alt_fuel = ad / cruise * ff * config.ALT_PHASE_FACTOR \
             + ac.get("go_around_kg", 0)
-        alt_note = f", 备降 {alt_ap['icao']} {ad:.0f}NM×{config.ALT_PHASE_FACTOR}"
+        alt_note = f", 最远备降 {far_ap['icao']} {ad:.0f}NM×{config.ALT_PHASE_FACTOR}"
     else:
         warnings.append({"text": "无可用目的地备降场，需特殊放行授权",
                          "severity": "high"})
 
-    # 121.657(b)(5)/(c): 30min 等待，按型别等待流量
-    reserve = config.FINAL_RESERVE_H * holding
+    # 121.657(b)(5)/(c): 30min 等待，型别流量×预计落地重量修正（教学简化）
+    traffic = flight["pax"] * 84 + flight["cargo_kg"]
+    est_ldw = ac["oew_kg"] + traffic + (taxi + trip) * 0.1
+    wfactor = min(1.2, max(0.8, est_ldw / ac["mlw_kg"]))
+    reserve = config.FINAL_RESERVE_H * holding * wfactor
 
     # 121.663(b) 运行因素（结构化，部分默认评估）
     atc_delay_min = float(params.get("atc_delay_min") or 0)
@@ -69,7 +81,7 @@ def exec_fuel(ctx, inputs, params):
     ops_factors = {
         "forecast_wind": "已计入（巡航风widget）" if cw not in (None, "", 0)
         else "未提供，按静风（需签派员补充）",
-        "expected_weight": "教学简化：航程油未按重量修正",
+        "expected_weight": f"储备油按落地重量因子 ×{wfactor:.2f}",
         "notam": "见 NOTAM 节点",
         "obs_plus_forecast": "见气象节点（METAR+TAF ETA 窗口）",
         "atc_delay": f"{atc_delay_min:.0f}min",
@@ -92,9 +104,9 @@ def exec_fuel(ctx, inputs, params):
         "contingency_basis": f"max({pct}%×航程, "
                              f"{config.CONTINGENCY_MIN_H*60:.0f}min×{holding}kg/h)",
         "alternate_kg": round(alt_fuel),
-        "alternate_icao": alt_ap["icao"] if alt_ap else None,
+        "alternate_icao": far_ap["icao"] if far_ap else None,
         "final_reserve_kg": round(reserve),
-        "reserve_basis": f"30min×型别等待流量 {holding}kg/h",
+        "reserve_basis": f"30min×{holding}kg/h×落地重量因子{wfactor:.2f}",
         "ops_kg": round(ops_fuel),
         "ops_factors": ops_factors,
         "total_kg": round(total),
@@ -110,7 +122,7 @@ def exec_fuel(ctx, inputs, params):
 
 register(NodeDef(
     type="fuel_node", title="油量计算", category="计算",
-    description="CCAR-121.657/663 教学简化；备降选择用 weather 评分；非法备降 ICAO 报错",
+    description="CCAR-121.657/663 教学简化；备降覆盖最远场；储备按落地重量修正；非法备降报错",
     inputs=[Socket("flight", "航班信息", "flight"),
             Socket("route", "航路信息", "route"),
             Socket("weather", "气象报告", "weather")],

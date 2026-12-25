@@ -66,17 +66,22 @@ def exec_runway(ctx, inputs, params):
     wf_to = 0.75 + 0.25 * (min(tow, ac["mtow_kg"]) / ac["mtow_kg"]) ** 1.5
     ef_to = 1 + ac["alt_penalty_per_1000ft"] * (pa_dep / 1000) \
         + ac["temp_penalty_per_10c"] * max(0, (temp_c - 20) / 10)
+    # 审查修复：METAR 风向为真北、跑道编号为磁向，需磁差修正（虹桥 -5.78°）
+    dep_mag = flight["dep"].get("mag_variance_deg", 0)
     to_candidates = []
     for rwy in flight["dep"]["runways"]:
         for heading in runway_headings(rwy["name"]):
+            true_h = heading + dep_mag
             wd = dep_w or {}
             wind_eff = max(wd.get("wind_speed_kt") or 0,
                            wd.get("wind_gust_kt") or 0) or None
-            hw = headwind_component(wd.get("wind_dir"), wind_eff, heading)
-            xw = crosswind_component(wd.get("wind_dir"), wind_eff, heading)
+            hw = headwind_component(wd.get("wind_dir"), wind_eff, true_h)
+            xw = crosswind_component(wd.get("wind_dir"), wind_eff, true_h)
             d = ac["takeoff_base_m"] * wf_to * ef_to * surf_factor - hw * 18
             d = max(400, round(d))
-            margin = rwy["length_m"] - d
+            # 停止道计入起飞可用距离（TODA 近似）
+            avail_to = rwy["length_m"] + rwy.get("stopway_m", 0)
+            margin = avail_to - d
             ok = margin >= min_margin
             if xw > xwind_hard:
                 ok = False
@@ -102,18 +107,26 @@ def exec_runway(ctx, inputs, params):
     wf_ld = 0.75 + 0.25 * (min(lw, ac["mlw_kg"]) / ac["mlw_kg"]) ** 1.5
     ef_ld = 1 + ac["alt_penalty_per_1000ft"] * (pa_dest / 1000) \
         + ac["temp_penalty_per_10c"] * max(0, (d_temp - 20) / 10)
+    dest_mag = flight["dest"].get("mag_variance_deg", 0)
+    # 121.195/121.197：喷气机着陆需用距离 ≤ 目的地 LDA 的 60%，湿跑道 ×1.15
+    lda_factor = 0.60
+    wet_mult = 1.15 if d_state in ("wet", "contaminated") else 1.0
     ld_candidates = []
     for rwy in flight["dest"]["runways"]:
         for heading in runway_headings(rwy["name"]):
+            true_h = heading + dest_mag
             wd = dest_w or {}
             wind_eff = max(wd.get("wind_speed_kt") or 0,
                            wd.get("wind_gust_kt") or 0) or None
-            hw = headwind_component(wd.get("wind_dir"), wind_eff, heading)
-            xw = crosswind_component(wd.get("wind_dir"), wind_eff, heading)
+            hw = headwind_component(wd.get("wind_dir"), wind_eff, true_h)
+            xw = crosswind_component(wd.get("wind_dir"), wind_eff, true_h)
             d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d - hw * 12
             d = max(350, round(d))
-            margin = rwy["length_m"] - d
-            ok = margin >= min_margin
+            # 内移入口：可用着陆距离 = 全长 − 内移入口
+            lda = rwy["length_m"] - rwy.get("displaced_threshold_m", 0)
+            required = d * wet_mult
+            margin = lda - required
+            ok = required <= lda_factor * lda   # 60% LDA 规则
             if xw > xwind_hard:
                 ok = False
                 warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
@@ -121,6 +134,11 @@ def exec_runway(ctx, inputs, params):
             elif xw > xwind_soft:
                 warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 着陆侧风 "
                                          f"{xw}kt 超软限 {xwind_soft}kt", "severity": "medium"})
+            if hw is not None and hw < -config.TAILWIND_MAX_KT:
+                ok = False
+                warnings.append({"text": f"目的 {rwy['name']} 方向{heading:03d}° 尾风 "
+                                         f"{-hw:.0f}kt 超限 {config.TAILWIND_MAX_KT}kt",
+                                 "severity": "high"})
             ld_candidates.append({"runway": rwy["name"], "heading": heading,
                                   "length_m": rwy["length_m"], "landing_dist_m": d,
                                   "margin_m": margin, "headwind_kt": hw,

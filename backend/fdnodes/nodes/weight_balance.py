@@ -46,13 +46,30 @@ def exec_weight_balance(ctx, inputs, params):
         warnings.append({"text": f"旅客 {flight['pax']} 人超座位数 {ac['pax']}",
                          "severity": "high"})
 
+    # 审查修复（#10）：补简化重心 MAC% 与平衡单（121.697 思想）。
+    # 力矩臂取典型站位（教学值）：OEW 17%、业载 27%、燃油 29%（占 MAC）。
+    arms = {"oew": 0.17, "traffic": 0.27, "fuel": 0.29}
+    mac = (oew * arms["oew"] + traffic * arms["traffic"]
+           + fuel_kg * arms["fuel"]) / max(tow, 1)
+    mac_pct = round(mac * 100, 1)
+    if mac_pct < 10 or mac_pct > 40:
+        warnings.append({"text": f"重心 MAC {mac_pct}% 超出典型范围(10-40%)，需配平",
+                         "severity": "medium"})
+
     weights = {
         "oew_kg": round(oew), "traffic_kg": round(traffic),
         "zfw_kg": round(zfw), "fuel_kg": round(fuel_kg),
         "tow_kg": round(tow), "est_ldw_kg": round(est_ldw),
         "mtow_kg": ac["mtow_kg"], "mzf_kg": ac["mzf_kg"], "mlw_kg": ac["mlw_kg"],
         "load_factor_pct": round(tow / ac["mtow_kg"] * 100, 1),
-        "note": "重心计算为教学简化：实际系统需按力矩指数计算并生成平衡单",
+        "mac_pct": mac_pct,
+        "balance_sheet": [
+            {"item": "OEW", "kg": round(oew), "mac": arms["oew"]},
+            {"item": "业载(客+货)", "kg": round(traffic), "mac": arms["traffic"]},
+            {"item": "燃油", "kg": round(fuel_kg), "mac": arms["fuel"]},
+            {"item": "TOW/MAC%", "kg": round(tow), "mac": mac},
+        ],
+        "note": "重心为教学简化力矩臂模型：实际系统需按机型力矩指数与平衡单计算",
     }
     return {"weights": weights, "warnings": warnings,
             "logs": [f"ZFW {weights['zfw_kg']}kg, TOW {weights['tow_kg']}kg "

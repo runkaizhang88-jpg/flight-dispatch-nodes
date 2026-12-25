@@ -1,20 +1,17 @@
 # -*- coding: utf-8 -*-
 """运行最低标准分相校核（CCAR-121 教学简化模型，限值可经环境变量配置）。
 
-v1.2.0 审查修复：不再用一套限值同时判起飞/目的地/备降场。
-
-分相说明：
-  · 起飞最低（121.649 思想）：取决于发动机数量、跑道视程/灯光与起飞备降场。
-    本系统以 DEP_VIS 为"无起飞备降场"演示值；若存在起飞备降场则放宽一档。
-    注：真实起飞最低为 RVR/云底矩阵，本处用能见度替代并显式标注。
-  · 目的地进近（121.667/628 思想）：CAT I 参考 RVR 550 m / DH 60 m。
-    系统无 RVR 与 DH 数据，以能见度/云底做分级替代；若 METAR 含 RVR 组
-    则优先使用 RVR 判定。机场进近设施（ILS CAT II/I）来自机场数据。
-  · 备降场最低（121.643 思想）：在目的地进近最低基础上增加
-    +1600 m / +400 ft（≈120 m）；双跑道不同进近设施再加 +800 m / +200 ft
-    的简化档位（此处用"该机场是否有 CAT II"区分演示）。
+v1.5.0 审查修复：
+  · 起飞最低按发动机数（121.667：未公布起飞最低时双发 VIS 1600m、
+    三发及以上 800m），不再默认 550m；
+  · 目的地进近 CAT II 按 (e)(1) 用云高≥90m(300ft)、VIS/RVR≥1200m；
+  · 云底高（ceiling）仅 BKN/OVC 计入，FEW/SCT 不构成云底；
+  · VCTS（近场雷暴）不再当本场雷暴判 high，降为 medium；
+  · 备降最低（121.643）按备降场自身进近设施分档（1 套 +1600m/+400ft，
+    ≥2 套不同跑道 +800m/+200ft），基线取备降场自身 ILS 类别的近似最低。
 
 所有告警为结构化 {"text", "severity"}；severity 供放行决策使用。
+仍为教学简化：未含风/条件性预报/MEL 修正（121.643(c)），见 README。
 """
 from .. import config
 
@@ -37,20 +34,39 @@ def _vis_warnings(vis, icao, phase, low_m, med_m, high_m):
     return w
 
 
-def check_departure(parsed: dict, icao: str, has_takeoff_alternate: bool) -> list:
+def _vis_value(parsed):
+    """有 RVR 数据时优先用 RVR（取在用/最小），否则用主导能见度。"""
+    if parsed.get("rvr"):
+        return min(parsed["rvr"].values())
+    return parsed.get("visibility_m")
+
+
+def _ts_warnings(wx_list, icao, phase):
+    """雷暴告警：本场雷暴 high；近场雷暴(VCTS)降为 medium。"""
+    w = []
+    for x in wx_list or []:
+        if "雷暴" in x:
+            if "近场" in x:
+                w.append({"text": f"{icao} {phase} 近场雷暴（VCTS），加强监控",
+                          "severity": "medium"})
+            else:
+                w.append({"text": f"{icao} {phase} 本场雷暴活动", "severity": "high"})
+    return w
+
+
+def check_departure(parsed: dict, icao: str, engines: int = 2,
+                    has_takeoff_alternate: bool = False) -> list:
+    """起飞最低（121.667/121.649 思想）：未公布时双发 1600m、三发+ 800m。"""
     w = []
     if parsed.get("cavok"):
         return w
-    high = config.DEP_VIS_M if not has_takeoff_alternate else config.DEP_VIS_MED_M
-    med = config.DEP_VIS_MED_M if not has_takeoff_alternate else config.DEST_VIS_LOW_M
-    vis = parsed.get("visibility_m")
-    # 有 RVR 数据时优先用 RVR
-    if parsed.get("rvr"):
-        vis = min(parsed["rvr"].values())
-    w += _vis_warnings(vis, icao, "起飞", low_m=med, med_m=med, high_m=high)
-    for x in parsed.get("wx", []):
-        if "雷暴" in x:
-            w.append({"text": f"{icao} 起飞机场雷暴活动", "severity": "high"})
+    base = config.DEP_VIS_TRIPLE_M if engines >= 3 else config.DEP_VIS_TWIN_M
+    if has_takeoff_alternate:
+        base = max(config.DEP_VIS_TRIPLE_M, base * 0.75)  # 有起飞备降场的教学放宽
+    vis = _vis_value(parsed)
+    w += _vis_warnings(vis, icao, "起飞", low_m=base * 2, med_m=base * 1.5,
+                       high_m=base)
+    w += _ts_warnings(parsed.get("wx"), icao, "起飞机场")
     if parsed.get("vertical_visibility_ft"):
         w.append({"text": f"{icao} 垂直能见度 {parsed['vertical_visibility_ft']}ft，"
                           f"视程受 obscuration 限制", "severity": "medium"})
@@ -58,57 +74,59 @@ def check_departure(parsed: dict, icao: str, has_takeoff_alternate: bool) -> lis
 
 
 def check_approach(parsed: dict, icao: str, ils_cat: str = "CAT I") -> list:
-    """目的地进近最低：CAT II 机场允许更低演示值，CAT I 用 550 参考。"""
+    """目的地进近最低：CAT I 550m/200ft；CAT II 按(e)(1) 1200m/300ft。"""
     w = []
     if parsed.get("cavok"):
         return w
-    base = config.DEST_VIS_M if ils_cat == "CAT I" else max(300, config.DEST_VIS_M - 250)
-    vis = parsed.get("visibility_m")
-    if parsed.get("rvr"):
-        vis = min(parsed["rvr"].values())
-    w += _vis_warnings(vis, icao, "目的地进近",
+    if ils_cat == "CAT II":
+        base_vis, base_ceil = config.ALT_VIS_CAT2_M, config.ALT_CEIL_CAT2_FT
+    else:
+        base_vis, base_ceil = config.DEST_VIS_M, config.DEST_CEIL_FT
+    w += _vis_warnings(_vis_value(parsed), icao, "目的地进近",
                        low_m=config.DEST_VIS_LOW_M, med_m=config.DEST_VIS_MED_M,
-                       high_m=base)
-    for x in parsed.get("wx", []):
-        if "雷暴" in x:
-            w.append({"text": f"{icao} 目的地雷暴活动", "severity": "high"})
+                       high_m=base_vis)
+    w += _ts_warnings(parsed.get("wx"), icao, "目的地")
     for c in parsed.get("clouds", []):
+        if not c.get("is_ceiling"):
+            continue          # 仅 BKN/OVC 构成云底高
         b = c.get("base_ft")
-        if b is not None and b < config.DEST_CEIL_FT:
-            w.append({"text": f"{icao} 云底 {b}ft 低于参考云高 "
-                              f"{config.DEST_CEIL_FT}ft", "severity": "medium"})
+        if b is not None and b < base_ceil:
+            w.append({"text": f"{icao} 云底 {b}ft 低于参考云高 {base_ceil}ft",
+                      "severity": "medium"})
     return w
 
 
-def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
-    """备降场最低 = 目的地进近最低 + 增量（121.643 教学简化）。
-
-    审查修复：加严档方向写反（此前 -=）且误按目的地 ILS 分档。
-    现按备降场自身跑道配置分档：两跑道且进近设施不同 → 再加 +800m/+200ft。
-    """
-    w = []
-    add_vis = config.ALT_VIS_ADD_M
-    add_ceil = config.ALT_CEIL_ADD_FT
+def _alt_baseline(alt_airport):
+    """备降场自身进近设施对应的近似最低（CAT II→1200/300，否则 550/200）。"""
     rws = (alt_airport or {}).get("runways", [])
+    best = "CAT I"
+    if any(r.get("ils") == "CAT II" for r in rws):
+        best = "CAT II"
+    if best == "CAT II":
+        return config.ALT_VIS_CAT2_M, config.ALT_CEIL_CAT2_FT, rws
+    return config.DEST_VIS_M, config.DEST_CEIL_FT, rws
+
+
+def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
+    """备降最低（121.643）：基线取备降场自身 ILS 近似最低，
+    再按备降场自身进近设施套数加档（1 套 +1600/400，≥2 套不同 +800/200）。"""
+    w = []
+    base_vis, base_ceil, rws = _alt_baseline(alt_airport)
     ils_set = {r.get("ils", "CAT I") for r in rws}
+    add_vis, add_ceil = config.ALT_VIS_ADD_M, config.ALT_CEIL_ADD_FT
     if len(rws) >= 2 and len(ils_set) > 1:
-        add_vis += 800   # 双跑道不同进近设施：加严（121.643 思想）
-        add_ceil += 200
+        add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
     if parsed.get("cavok"):
         return w
-    vis = parsed.get("visibility_m")
-    if parsed.get("rvr"):
-        vis = min(parsed["rvr"].values())
-    w += _vis_warnings(vis, icao, "备降",
+    w += _vis_warnings(_vis_value(parsed), icao, "备降",
                        low_m=config.DEST_VIS_MED_M, med_m=config.DEST_VIS_MED_M,
-                       high_m=config.DEST_VIS_M + add_vis)
+                       high_m=base_vis + add_vis)
     for c in parsed.get("clouds", []):
+        if not c.get("is_ceiling"):
+            continue
         b = c.get("base_ft")
-        if b is not None and b < config.DEST_CEIL_FT + add_ceil:
+        if b is not None and b < base_ceil + add_ceil:
             w.append({"text": f"{icao} 备降云底 {b}ft 低于备降参考云高 "
-                              f"{config.DEST_CEIL_FT + add_ceil}ft",
-                      "severity": "medium"})
-    for x in parsed.get("wx", []):
-        if "雷暴" in x:
-            w.append({"text": f"{icao} 备降场雷暴活动", "severity": "high"})
+                              f"{base_ceil + add_ceil}ft", "severity": "medium"})
+    w += _ts_warnings(parsed.get("wx"), icao, "备降场")
     return w

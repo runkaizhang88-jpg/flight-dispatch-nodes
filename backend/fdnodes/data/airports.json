@@ -5,7 +5,7 @@
     "runways": [
       {"name": "36L/18R", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
       {"name": "36R/18L", "length_m": 3400, "surface": "沥青", "ils": "CAT II"},
-      {"name": "01/19", "length_m": 3200, "surface": "沥青", "ils": "CAT I"}
+      {"name": "01/19", "length_m": 3800, "surface": "沥青", "ils": "CAT I"}
     ]
   },
   {
@@ -27,10 +27,11 @@
   {
     "icao": "ZSSS", "iata": "SHA", "name": "上海虹桥国际机场",
     "lat": 31.1979, "lon": 121.3363, "elevation_ft": 10,
+    "mag_variance_deg": -5.78,
     "runways": [
-      {"name": "34L/16R", "length_m": 3300, "surface": "沥青", "ils": "CAT II"},
-      {"name": "34R/16L", "length_m": 3300, "surface": "沥青", "ils": "CAT II"},
-      {"name": "10/28", "length_m": 3300, "surface": "沥青", "ils": "CAT I"}
+      {"name": "18L/36R", "length_m": 3400, "surface": "沥青", "ils": "CAT II"},
+      {"name": "18R/36L", "length_m": 3300, "surface": "混凝土", "ils": "CAT II",
+       "displaced_threshold_m": 300, "stopway_m": 150}
     ]
   },
   {

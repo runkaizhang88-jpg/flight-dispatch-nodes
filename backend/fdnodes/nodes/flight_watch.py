@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
-"""节点：飞行监控（位置/进度/剩油推算 + 储备线与目的天气告警）。
+"""节点：飞行监控（位置/进度/剩油推算 + 油量/目的天气告警）。
 
 审查修复：
   · 滑行段耗油改用燃油计划的 taxi_kg + 可配置滑行时长（不再硬编码 15min）；
   · check_approach 传入目的地 ILS 类别，与气象节点判据一致；
-  · 文案去除中英混杂（"就近 Landing"→"就近 suitable 机场"统一为规范表述）。
+  · 飞行中油量告警改用"预计落地剩油"对比"备降油+最后储备"：
+    低于最后储备 → MAYDAY FUEL；低于备降油+储备 → MINIMUM FUEL。
+    （应急油是放行前概念，不作为飞行中告警线。）
 """
 from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
@@ -41,21 +43,28 @@ def exec_flight_watch(ctx, inputs, params):
     pos = _interp(flight["dep"], flight["dest"], min(t, 1.0))
     dist_to_dest = round(dist_nm * max(0.0, 1 - t))
 
-    # 滑行油用机型/计划值；滑行时长可配置（审查修复：不再硬编码 15）
+    # 滑行油用机型/计划值；滑行时长可配置
     taxi_kg = plan.get("taxi_kg", ac.get("taxi_kg", 120))
     taxi_min = float(config.WATCH_TAXI_MIN)
     used = taxi_kg + max(0.0, elapsed_min - taxi_min) / 60 * ac["fuel_flow_kg_h"]
     remaining = round(plan.get("total_kg", 0) - used)
     reserve = plan.get("final_reserve_kg", 0)
     contingency = plan.get("contingency_kg", 0)
+    alt_fuel = plan.get("alternate_kg", 0)
+
+    # 预计落地剩油 = 当前剩油 − 当前位置到目的地的耗油
+    fuel_to_dest = dist_to_dest / ac["cruise_speed_kt"] * ac["fuel_flow_kg_h"]
+    est_landing_fuel = round(remaining - fuel_to_dest)
 
     warnings = []
-    if remaining < reserve:
-        warnings.append({"text": f"剩余油量 {remaining}kg 低于最后储备 {reserve}kg，"
-                                 f"必须立即改航至合适机场", "severity": "high"})
-    elif remaining < reserve + contingency:
-        warnings.append({"text": f"剩余油量 {remaining}kg 低于 储备+应急 线，进入告警状态",
-                         "severity": "medium"})
+    if est_landing_fuel < reserve:
+        warnings.append({"text": f"预计落地剩油 {est_landing_fuel}kg 低于最后储备 "
+                                 f"{reserve}kg —— MAYDAY FUEL，立即改航并宣布应急",
+                         "severity": "high"})
+    elif est_landing_fuel < alt_fuel + reserve:
+        warnings.append({"text": f"预计落地剩油 {est_landing_fuel}kg 低于 备降油+储备 "
+                                 f"{alt_fuel + reserve}kg —— 宣布 MINIMUM FUEL 最低油量",
+                          "severity": "medium"})
 
     dest_bad = False
     wdict = inner(inputs.get("weather"), "weather")
@@ -75,22 +84,23 @@ def exec_flight_watch(ctx, inputs, params):
             "position": pos,
             "dist_to_dest_nm": dist_to_dest,
             "fuel_remaining_kg": remaining,
+            "est_landing_fuel_kg": est_landing_fuel,
             "fuel_plan_total_kg": plan.get("total_kg", 0),
             "final_reserve_kg": reserve,
-            "contingency_kg": contingency,
+            "alternate_fuel_kg": alt_fuel,
             "eta_min": round(total_min - elapsed_min, 1) if t < 1 else 0,
             "dest_weather_bad": dest_bad,
         },
         "warnings": warnings,
         "logs": [f"{flight['callsign']} 已飞 {elapsed_min:.0f}min"
                  f"（进度 {round(min(t, 1) * 100)}%），距目的 {dist_to_dest}NM，"
-                 f"剩油 {remaining}kg"],
+                 f"剩油 {remaining}kg，预计落地 {est_landing_fuel}kg"],
     }
 
 
 register(NodeDef(
     type="flight_watch", title="飞行监控", category="监控",
-    description="按已飞时间推算位置/进度/剩油（滑行油用计划值+可配置时长）；储备线+目的天气告警",
+    description="位置/进度/剩油推算；预计落地剩油对比备降+储备（MINIMUM/MAYDAY FUEL）+目的天气告警",
     inputs=[Socket("flight", "航班信息", "flight"),
             Socket("route", "航路信息", "route"),
             Socket("fuel", "燃油计划", "fuel"),

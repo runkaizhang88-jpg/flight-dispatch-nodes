@@ -208,7 +208,8 @@ def test_fuel_policy_floors(monkeypatch):
     assert plan["contingency_kg"] >= 0.10 * plan["trip_kg"] - 1
     assert plan["contingency_kg"] >= 0.25 * 3200 - 1      # 15min×型别等待流量
     assert plan["alternate_kg"] > 0 and plan["alternate_icao"]
-    assert plan["final_reserve_kg"] == 0.5 * 3200
+    # 储备=30min×型别流量×落地重量因子(0.8~1.2)，不再是纯常数
+    assert 0.5 * 3200 * 0.8 - 1 <= plan["final_reserve_kg"] <= 0.5 * 3200 * 1.2 + 1
 
 
 def test_performance_not_degraded_with_weather(monkeypatch):

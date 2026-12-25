@@ -52,7 +52,7 @@ WEATHER_CN = {
 # 天气现象组：强度 + 描述符 + 降水/视程现象
 _WX_RE = re.compile(
     r"^([-+]?)(MI|BC|PR|DR|BL|SH|TS|VC|FZ)?"
-    r"(RA|DZ|SN|SG|IC|PL|GR|GS|FG|BR|HZ|FU|SA|DU|PO|SQ|FC|SS)?$")
+    r"(RA|DZ|SN|SG|IC|PL|GR|GS|FG|BR|HZ|FU|SA|DU|PO|SQ|FC|SS|TS)?$")
 
 
 def translate_wx(code: str) -> str:
@@ -111,14 +111,16 @@ def parse_metar(raw: str) -> dict:
                len(tokens))
     cur, trend = tokens[:cut], tokens[cut:]
 
-    for t in cur:  # 能见度
+    for t in cur:  # 能见度：米制 3-4 位 / 英制 SM / 分式 SM（1/2SM、1/4SM）
         m = re.match(r"^(\d{3,4})$", t)
         if m and 100 <= int(t) <= 9999:
             out["visibility_m"] = 10000 if t == "9999" else int(t)
             break
-        m = re.match(r"^(\d+(?:\.\d+)?)SM$", t)
+        m = re.match(r"^(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
         if m:
-            out["visibility_m"] = round(float(m.group(1)) * 1609)
+            v = m.group(1)
+            sm = (int(v.split("/")[0]) / int(v.split("/")[1])) if "/" in v else float(v)
+            out["visibility_m"] = round(sm * 1609)
             break
 
     for t in cur:  # 主导实况天气现象
@@ -136,14 +138,15 @@ def parse_metar(raw: str) -> dict:
         if m:
             out["vertical_visibility_ft"] = int(m.group(1)) * 100
 
-    for t in cur:  # 云
+    for t in cur:  # 云：layer 字段用于区分 ceiling（仅 BKN/OVC 构成云底高）
         m = re.match(r"^(FEW|SCT|BKN|OVC|NSC|SKC)(\d{3})?(CB)?$", t)
         if m:
             cov = {"FEW": "少云", "SCT": "疏云", "BKN": "多云",
                    "OVC": "阴", "NSC": "无显著云", "SKC": "晴"}[m.group(1)]
             if m.group(3):
                 cov += " 积雨云"
-            out["clouds"].append({"cover": cov,
+            out["clouds"].append({"cover": cov, "layer": m.group(1),
+                                  "is_ceiling": m.group(1) in ("BKN", "OVC"),
                                   "base_ft": int(m.group(2)) * 100 if m.group(2) else None})
 
     for t in cur:  # 温露点

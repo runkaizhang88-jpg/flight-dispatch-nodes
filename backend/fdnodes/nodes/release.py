@@ -33,6 +33,7 @@ def _norm(w):
 def exec_release(ctx, inputs, params):
     inputs = inputs or {}
     warnings, notam_sevs, sources = [], [], {}
+    notam_ids = []
     by_source = {k: [] for k in list(SOURCE_CHECK) + ["notams"]}
 
     flight = inputs.get("flight") or {}
@@ -49,6 +50,7 @@ def exec_release(ctx, inputs, params):
         if key == "notams" and isinstance(val, list):
             notam_sevs = [n.get("severity", "low") for n in val
                           if isinstance(n, dict)]
+            notam_ids = [n.get("id") for n in val if isinstance(n, dict)]
             continue
         if isinstance(val, dict):
             if val.get("sources"):
@@ -139,6 +141,17 @@ def exec_release(ctx, inputs, params):
                                ("taxi_kg", "trip_kg", "contingency_kg",
                                 "alternate_kg", "final_reserve_kg", "ops_kg")},
             "weather_attachments": attachments,
+            # 121.695 签派单要素（审查修复：此前误引 121.696 且缺 ETD/NOTAM/签字）
+            "regulation": "CCAR-121.695 签派单（定期载客运行）；121.677 机长与签派员共同签署",
+            "etd_utc": (flight.get("std_utc").strftime("%Y-%m-%dT%H:%M:%SZ")
+                        if flight.get("std_utc") else None),
+            "attached_notams": notam_ids,
+            "signatures": {
+                "dispatcher": {"name": params.get("dispatcher") or "（待签署）",
+                               "license": params.get("dispatcher_license") or "（执照号待填）"},
+                "captain": {"name": flight.get("crew") or "（待签署）",
+                            "license": params.get("captain_license") or "（执照号待填）"},
+            },
         },
         "provenance": {"data_sources": sources or None, "note": prov_note},
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -151,7 +164,7 @@ def exec_release(ctx, inputs, params):
 
 register(NodeDef(
     type="release_node", title="放行决策", category="决策",
-    description="结构化告警→GO/CAUTION/NO-GO；输入不完整直接 NO-GO；生成 121.696 放行单",
+    description="结构化告警→GO/CAUTION/NO-GO；输入不完整直接 NO-GO；生成 121.695 签派单",
     inputs=[Socket("route", "航路信息", "any"),
             Socket("weather", "气象+告警", "any"),
             Socket("notams", "NOTAM", "any"),
@@ -162,6 +175,9 @@ register(NodeDef(
             Socket("flight", "航班信息", "any"),
             Socket("wx_full", "气象报告(完整)", "any")],
     outputs=[Socket("report", "放行报告", "report")],
-    widgets=[Widget("strict", "严格模式(任一告警即 NO-GO)", "select", "否", ["否", "是"])],
+    widgets=[Widget("strict", "严格模式(任一告警即 NO-GO)", "select", "否", ["否", "是"]),
+             Widget("dispatcher", "签派员姓名", "str", ""),
+             Widget("dispatcher_license", "签派员执照号", "str", ""),
+             Widget("captain_license", "机长执照号", "str", "")],
     execute=exec_release,
 ))

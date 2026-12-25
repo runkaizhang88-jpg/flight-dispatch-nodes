@@ -54,7 +54,9 @@ def exec_weather(ctx, inputs, params):
             warnings.append({"text": f"{icao} 阵风 {p['wind_gust_kt']}kt，注意风切变",
                              "severity": "medium"})
         if icao == flight["dep"]["icao"]:
-            warnings += minima.check_departure(p, icao, has_takeoff_alternate=False)
+            warnings += minima.check_departure(
+                p, icao, engines=flight["aircraft"].get("engines", 2),
+                has_takeoff_alternate=False)
         elif icao == flight["dest"]["icao"]:
             warnings += minima.check_approach(p, icao, dest_ils)
         else:  # 备降场：用其自身机场数据分档（审查修复）
@@ -99,11 +101,19 @@ def exec_weather(ctx, inputs, params):
         warnings.append({"text": f"{flight['dest']['icao']} 无 TAF 数据，落地时段以当前实况替代评估",
                          "severity": "low"})
 
-    return {"weather": weather, "taf": taf, "taf_assess": assess,
+    # 审查修复：起飞场与备降场 TAF 也抓取并随报告输出（此前只取目的地）
+    taf_all = {flight["dest"]["icao"]: taf}
+    for extra in (flight["dep"]["icao"], alt_ap["icao"] if alt_ap else None):
+        if extra and extra not in taf_all:
+            taf_all[extra] = fetch_taf(extra)
+
+    return {"weather": weather, "taf": taf, "taf_all": taf_all,
+            "taf_assess": assess,
             "sources": sources, "eta_utc": eta_utc.isoformat(),
             "alternate_icao": alt_ap["icao"] if alt_ap else None,
             "warnings": warnings,
-            "logs": [f"并发获取 {len(weather)} 个机场 METAR + 目的地 TAF（{eta_note}），"
+            "logs": [f"并发获取 {len(weather)} 个机场 METAR + "
+                     f"{len(taf_all)} 个机场 TAF（{eta_note}），"
                      f"{sum(1 for w in warnings if w['severity'] == 'high')} 条 high 告警"]}
 
 
