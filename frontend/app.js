@@ -32,6 +32,7 @@ async function init() {
   applyTransform();
   bindCanvasEvents();
   bindToolbar();
+  buildComfyUI();   // ComfyUI 式右键菜单 + 节点搜索
   loadWorkflowList();
   loadSample(true); // 首次进入直接载入示例，方便演示
 }
@@ -165,7 +166,7 @@ function renderNodes() {
     if (res) el.classList.add("st-" + res.status);
 
     const color = CAT_COLORS[def.category] || "#888";
-    let html = `<div class="node-header"><span><span class="cat-dot" style="background:${color}"></span>${esc(def.title)}</span>` +
+    let html = `<div class="node-header"><span class="ttl" title="${esc(def.title)}">${esc(def.title)}</span>` +
       `<span class="node-actions"><span class="dup" title="复制节点">⧉</span><span class="del" title="删除节点">✕</span></span></div>`;
     if (res) html += `<span class="node-badge ${res.status}">${{ ok: "完成", error: "错误", skipped: "跳过" }[res.status] || res.status}</span>`;
     html += `<div class="node-body">`;
@@ -677,6 +678,108 @@ function loadSample(silent) {
   ];
   setGraph(nodes, edges);
   if (!silent) { /* 用户手动点击时可自动执行 */ }
+}
+
+// ---------------- ComfyUI 式右键菜单 + 节点搜索 ----------------
+let ctxMenuEl = null, searchEl = null;
+function buildComfyUI() {
+  // 右键菜单
+  ctxMenuEl = document.createElement("div");
+  ctxMenuEl.className = "ctx-menu";
+  document.body.appendChild(ctxMenuEl);
+  const closeCtx = () => { ctxMenuEl.style.display = "none"; };
+  window.addEventListener("pointerdown", (e) => {
+    if (ctxMenuEl.style.display === "block" && !ctxMenuEl.contains(e.target)) closeCtx();
+  });
+
+  const item = (label, key, fn) => {
+    const d = document.createElement("div");
+    d.className = "item";
+    d.innerHTML = `<span>${esc(label)}</span><span class="k">${key || ""}</span>`;
+    d.onclick = () => { closeCtx(); fn(); };
+    return d;
+  };
+
+  // 节点右键
+  nodesLayer.addEventListener("contextmenu", (e) => {
+    const el = e.target.closest(".node");
+    if (!el) return;
+    e.preventDefault();
+    const id = el.dataset.id;
+    ctxMenuEl.innerHTML = "";
+    ctxMenuEl.appendChild(item("查看参数", "", () => selectNode(id)));
+    ctxMenuEl.appendChild(item("复制节点", "Ctrl+D", () => duplicateNode(id)));
+    ctxMenuEl.appendChild(item("删除节点", "Del", () => deleteNode(id)));
+    showCtx(e);
+  });
+  // 画布右键
+  wrap.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".node")) return;
+    e.preventDefault();
+    ctxMenuEl.innerHTML = "";
+    ctxMenuEl.appendChild(item("添加节点…", "Tab", openSearch));
+    ctxMenuEl.appendChild(item("执行工作流", "Ctrl+↵", runGraph));
+    const sep = document.createElement("div"); sep.className = "sep2"; ctxMenuEl.appendChild(sep);
+    ctxMenuEl.appendChild(item("适应画布", "", fitView));
+    ctxMenuEl.appendChild(item("自动布局", "", autoLayout));
+    ctxMenuEl.appendChild(item("清空画布", "", () => $("#btn-clear").click()));
+    showCtx(e);
+  });
+  function showCtx(e) {
+    ctxMenuEl.style.display = "block";
+    const w = ctxMenuEl.offsetWidth, h = ctxMenuEl.offsetHeight;
+    ctxMenuEl.style.left = Math.min(e.clientX, innerWidth - w - 8) + "px";
+    ctxMenuEl.style.top = Math.min(e.clientY, innerHeight - h - 8) + "px";
+  }
+
+  // 节点搜索浮层
+  searchEl = document.createElement("div");
+  searchEl.className = "node-search";
+  searchEl.innerHTML = `<input type="text" placeholder="搜索节点类型…（Esc 关闭）">` +
+    `<div class="list"></div>`;
+  document.body.appendChild(searchEl);
+  const sInput = searchEl.querySelector("input"), sList = searchEl.querySelector(".list");
+  let sActive = 0, sItems = [];
+  function renderSearch() {
+    const q = sInput.value.trim().toLowerCase();
+    sItems = Object.values(state.defs).filter((d) =>
+      !q || d.title.toLowerCase().includes(q) || d.type.toLowerCase().includes(q));
+    sActive = 0;
+    sList.innerHTML = sItems.map((d, i) =>
+      `<div class="ns-item${i === 0 ? " active" : ""}" data-t="${esc(d.type)}">` +
+      `<div>${esc(d.title)}</div><div class="d">${esc(d.description || d.type)}</div></div>`).join("");
+    sList.querySelectorAll(".ns-item").forEach((it) => {
+      it.onclick = () => { addNode(it.dataset.t); closeSearch(); };
+    });
+  }
+  function openSearch() {
+    searchEl.style.display = "flex";
+    sInput.value = ""; renderSearch(); sInput.focus();
+    const r = wrap.getBoundingClientRect();
+    searchEl.style.left = (r.left + r.width / 2 - 190) + "px";
+    searchEl.style.top = (r.top + 80) + "px";
+  }
+  function closeSearch() { searchEl.style.display = "none"; }
+  sInput.addEventListener("input", renderSearch);
+  sInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeSearch();
+    if (e.key === "Enter" && sItems[sActive]) { addNode(sItems[sActive].type); closeSearch(); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      sActive = (sActive + (e.key === "ArrowDown" ? 1 : -1) + sItems.length) % sItems.length;
+      sList.querySelectorAll(".ns-item").forEach((it, i) =>
+        it.classList.toggle("active", i === sActive));
+    }
+  });
+  // Tab / 双击画布打开搜索
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Tab" && !e.target.closest("input,textarea,select")) {
+      e.preventDefault(); openSearch();
+    }
+  });
+  wrap.addEventListener("dblclick", (e) => {
+    if (!e.target.closest(".node")) openSearch();
+  });
 }
 
 // ---------------- 工具函数 ----------------

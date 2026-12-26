@@ -6,7 +6,7 @@
 <title>FlightDispatch Nodes · 节点式飞行签派工作流引擎</title>
 <meta name="description" content="ComfyUI-style node-graph workflow engine for flight dispatch: weather, NOTAM, fuel, weight & balance, runway performance, release decision and flight monitoring.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%234f8ef7'/%3E%3Cpath d='M6 17l20-6-8 8-2 6-3-5-7-3z' fill='white'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/style.css?v=6">
+<link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
 <header id="toolbar">
@@ -35,14 +35,11 @@
     <input id="palette-search" type="text" placeholder="搜索节点…">
     <div id="palette-list"></div>
     <div class="palette-help">
-      操作提示：<br>
-      · 拖动节点标题栏移动（鼠标/触屏均可）<br>
-      · 从右侧圆口拖到左侧圆口连线<br>
-      · 拖到新位置可替换旧连线<br>
-      · 悬停连线可看说明，点击删除<br>
-      · 悬停节点高亮其关联连线<br>
-      · 滚轮缩放 / 拖动空白平移<br>
-      · Delete 键删除选中节点，⧉ 复制节点
+      操作提示（ComfyUI 式）：<br>
+      · 右键节点/画布打开菜单；Tab 或双击画布搜索节点<br>
+      · 拖动标题栏移动；右口拖到左口连线<br>
+      · 悬停连线看说明、点击删除；悬停节点高亮关联线<br>
+      · 滚轮缩放 / 拖动空白平移；Delete 删除、⧉ 复制
     </div>
   </aside>
 
@@ -67,6 +64,6 @@
 </div>
 
 <div id="edge-tip"></div>
-<script src="/static/app.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
 </body>
 </html>
