@@ -161,6 +161,18 @@ def exec_release(ctx, inputs, params):
     if decision == "GO" and sources and any(v == "simulated" for v in sources.values()):
         decision, label = "CAUTION", "谨慎放行（含模拟气象数据，建议接入实况后复核）"
 
+    # 审查修复：模拟气象驱动的 NO-GO 不构成真实禁放行结论 → 降级 CAUTION 并明确标注，
+    # 避免"断网时放行结论随机产生"。仅当全部 high 都来自模拟气象源时才降级；
+    # 重量/燃油等真实计算导致的 NO-GO 不受影响。
+    if decision == "NO-GO" and highs and sources and \
+            all(v == "simulated" for v in sources.values()):
+        weather_highs = [w for w in highs
+                         if any(x is w or x.get("text") == w.get("text")
+                                for x in by_source.get("weather", []))]
+        if weather_highs and len(weather_highs) == len(highs):
+            decision, label = "CAUTION", \
+                "谨慎放行（NO-GO 由模拟气象驱动，非真实结论，接入实况后复核）"
+
     def _status(key):
         ws = by_source.get(key, [])
         if any(w.get("severity") == "high" for w in ws):

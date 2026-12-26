@@ -13,7 +13,8 @@ def _find_repo_root() -> Path:
     for cand in [p, *p.parents]:
         if (cand / "frontend").is_dir():
             return cand
-    return Path(os.getenv("FD_BASE", str(p.parent.parent.parent)))
+    # 回退到用户可写目录，避免 pip 安装后把 workflows 建到 site-packages/Lib
+    return Path(os.getenv("FD_BASE", str(Path.home() / ".fdnodes")))
 
 
 BASE_DIR = _find_repo_root()

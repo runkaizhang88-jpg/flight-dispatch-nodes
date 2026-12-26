@@ -18,7 +18,8 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+import anyio
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -104,11 +105,12 @@ def run_graph(req: RunRequest):
 
 
 @app.post("/api/run_stream")
-def run_stream(req: RunRequest):
+async def run_stream(req: RunRequest, request: Request):
     """SSE 流式回传：每个节点完成即推送一条事件，最后推送 final 完整结果。
 
     审查修复：此前"逐节点状态/耗时实时回传"不成立（同步阻塞一次返回）。
-    执行放在后台线程，主线程用队列把 on_node 事件转成 SSE。
+    执行放在后台线程，主线程用队列把 on_node 事件转成 SSE；
+    客户端断开/超时即设置 cancel，后台线程停止，不再空跑。
     """
     g = req.graph
     wf = WorkflowGraph(
@@ -131,12 +133,17 @@ def run_stream(req: RunRequest):
 
     threading.Thread(target=worker, daemon=True).start()
 
-    def gen():
+    async def gen():
         deadline = time.monotonic() + STREAM_TIMEOUT
         while True:
+            # 审查修复：客户端断开即取消，后台线程停止
+            if await request.is_disconnected():
+                cancel.set()
+                break
             remain = deadline - time.monotonic()
             try:
-                item = q.get(timeout=max(0.1, remain))
+                item = await anyio.to_thread.run_sync(
+                    lambda: q.get(timeout=max(0.1, remain)))
             except queue.Empty:
                 cancel.set()
                 yield (f"data: {json.dumps({'final': {'ok': False, 'errors': ['stream timeout'], 'results': {}}})}\n\n")

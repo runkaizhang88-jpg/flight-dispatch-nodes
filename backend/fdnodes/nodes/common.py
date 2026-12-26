@@ -34,14 +34,15 @@ WEST_LEVELS = [9200, 9800, 10400, 11000, 11600, 12200]
 def cruise_level_for(bearing_deg, dist_nm):
     """公制 RVSM 高度层；返回 (FL参考, 公制米)。
 
-    审查修复：东行=磁航迹 0°–179°（此前误用 90–270），西行=180°–359°；
-    东/西行使用各自的高度层表，不再按索引奇偶劈分。
+    说明：传入为**真方位** initial_bearing（非磁航迹）；东西行以真方位近似，
+    磁差修正需各机场磁差数据（目前仅 ZSSS 有），属教学简化。
+    短航线设最低层 floor，避免 100NM 也给 8900m（不考虑最低安全高度问题）。
     """
     brg = bearing_deg % 360
     east = brg < 180                      # 0–179 东行
     levels = EAST_LEVELS if east else WEST_LEVELS
-    # 审查修复：按航程在多档间连续映射（此前只取 idx 1/3，其余档永远用不到）
-    idx = max(0, min(len(levels) - 1, round(dist_nm / 250)))
+    # 按航程在多档间连续映射；floor=2 保证不低于 10100/10400m
+    idx = max(2, min(len(levels) - 1, round(dist_nm / 250)))
     alt_m = levels[idx]
     fl = round(alt_m / 30.48 / 10) * 10
     return fl, alt_m

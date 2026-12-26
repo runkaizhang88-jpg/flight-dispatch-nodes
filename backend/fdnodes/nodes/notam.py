@@ -57,6 +57,11 @@ def exec_notam(ctx, inputs, params):
                          "severity": "medium"})
     return {
         "notams": hits,
+        # 审查修复：NOTAM 参与计算 —— ILS/NAV 检修通告使受影响机场进近设施降级
+        "ils_affected": sorted({a for n in hits for a in n.get("affected", [])
+                                if n.get("type") in ("NAV", "ILS")
+                                or "ILS" in (n.get("text_cn", "")
+                                             + n.get("text_en", ""))}),
         "source": "simulated",   # 模拟库标注（与天气 source 同约定）
         "warnings": warnings,
         "logs": [f"NOTAM 筛查: 命中 {len(hits)} 条有效期内通告，"

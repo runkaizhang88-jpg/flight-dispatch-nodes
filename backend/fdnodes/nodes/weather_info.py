@@ -19,6 +19,23 @@ def _best_ils(airport):
     return "CAT II" if "CAT II" in cats else "CAT I"
 
 
+def _ils_degraded(ctx):
+    """审查修复：NOTAM 参与计算 —— 有效期内 ILS/NAV 检修通告的机场进近设施降级。"""
+    from .notam import _parse_iso
+    now = datetime.now(timezone.utc)
+    aff = set()
+    for n in ctx.data.notams():
+        vf, vt = _parse_iso(n.get("valid_from")), _parse_iso(n.get("valid_to"))
+        if vt and vt < now:
+            continue
+        if vf and vf > now + timedelta(hours=12):
+            continue
+        if n.get("type") in ("NAV", "ILS") or "ILS" in \
+                (n.get("text_cn", "") + n.get("text_en", "")):
+            aff.update(n.get("affected", []))
+    return aff
+
+
 def exec_weather(ctx, inputs, params):
     flight = inputs.get("flight")
     if not flight:
@@ -48,6 +65,9 @@ def exec_weather(ctx, inputs, params):
     warnings = []
     sources = {}
     dest_ils = _best_ils(flight["dest"])
+    # 审查修复：NOTAM ILS 检修使目的地进近设施降级（CAT II→CAT I）
+    if dest_ils == "CAT II" and flight["dest"]["icao"] in _ils_degraded(ctx):
+        dest_ils = "CAT I"
 
     for icao, m in weather.items():
         if icao.startswith("_"):      # 跳过 _meta 等非机场键

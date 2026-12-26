@@ -500,18 +500,12 @@ def simulate_metar(icao: str) -> str:
     dir_ = rng.choice([0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330])
     spd = rng.randint(2, 22)
     gust = f"G{spd + rng.randint(5, 18):02d}" if rng.random() < 0.3 else ""
-    vis = rng.choice(["9999", "9999", "9999", "9999", "8000", "6000", "4000", "2500"])
-    if foggy and rng.random() < 0.25:
-        vis = rng.choice(["1200", "800"])
+    # 审查修复：模拟观测默认良性（CAVOK 级），避免离线时随机刷出低能见度/
+    # 雷暴而误触发 minima high / NO-GO；真实校核应接入实况后由 release 复核。
+    vis = "9999"
     wx = ""
-    if int(vis) <= 1000:
-        wx = rng.choice(["FG", "BR"])
-    elif int(vis) <= 4000:
-        wx = rng.choice(["BR", "HZ", "-SHRA"])
     temp = rng.randint(lo, hi)
-    if temp <= 0 and int(vis) <= 2500 and rng.random() < 0.2:
-        wx = "SN"
-    cloud = rng.choice(["FEW040", "SCT025 BKN060", "BKN015", "OVC008", "NSC", "FEW012 CB"])
+    cloud = rng.choice(["FEW040", "NSC", "SCT025 BKN060"])
     t = f"M{abs(temp):02d}" if temp < 0 else f"{temp:02d}"
     d = temp - rng.randint(1, 12)
     dt = f"M{abs(d):02d}" if d < 0 else f"{d:02d}"

@@ -36,7 +36,9 @@ def exec_flight_watch(ctx, inputs, params):
     elapsed_min = float(params.get("elapsed_min", 60))
     ac = flight["aircraft"]
     dist_nm = r["distance_nm"]
-    cruise_h = dist_nm / ac["cruise_speed_kt"]
+    # 审查修复：ETA/总时与燃油节点同口径，乘巡航风修正因子
+    wf = plan.get("wind_factor", 1.0)
+    cruise_h = dist_nm / ac["cruise_speed_kt"] * wf
     total_min = cruise_h * 60
 
     # 审查修复：进度/位置扣除滑行时间（滑行阶段不应往前飞）

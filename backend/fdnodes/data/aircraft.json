@@ -35,7 +35,7 @@
   {
     "type": "B77W", "name": "Boeing 777-300ER",
     "mtow_kg": 351500, "mlw_kg": 251300, "mzf_kg": 237682, "engines": 2,
-    "oew_kg": 167800, "max_fuel_kg": 136944, "fuel_capacity_l": 171180,
+    "oew_kg": 167800, "max_fuel_kg": 136944, "fuel_capacity_l": 181280,
     "taxi_kg": 300, "holding_flow_kg_h": 9200, "go_around_kg": 800,
     "xwind_limit_kt": 35,
     "pax": 400, "max_cargo_kg": 30000,

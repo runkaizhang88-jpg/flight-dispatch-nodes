@@ -29,3 +29,11 @@ fdnodes = ["data/*.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["backend"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# 仅捕获真实错误（语法/未定义名/未使用变量等），避免风格噪声
+select = ["E9", "F63", "F7", "F82"]
