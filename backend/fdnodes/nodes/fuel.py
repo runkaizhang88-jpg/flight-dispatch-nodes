@@ -9,6 +9,7 @@
 """
 from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
+from ..services import performance as perf
 from .common import haversine_nm, pick_alternate
 
 
@@ -22,7 +23,7 @@ def exec_fuel(ctx, inputs, params):
     dist_nm = route["distance_nm"]
     cruise = ac["cruise_speed_kt"]
     ff = ac["fuel_flow_kg_h"]
-    holding = ac.get("holding_flow_kg_h", ff * 1.2)
+    holding = ac.get("holding_flow_kg_h", ff * perf.HOLDING_FLOW_FACTOR)
     warnings = []
 
     # 审查修复：显式 0 不再被 or 回退默认
@@ -66,9 +67,10 @@ def exec_fuel(ctx, inputs, params):
     alt_fuel, alt_note = 0.0, ""
     if alt_ap:
         ad = haversine_nm(flight["dest"], alt_ap) * config.ALTERNATE_DETOUR
-        alt_fuel = ad / cruise * ff * config.ALT_PHASE_FACTOR \
+        alt_fuel = ad / cruise * ff * perf.FUEL_PHASE["alternate"] \
             + ac.get("go_around_kg", 0)
-        alt_note = f", 备降 {alt_ap['icao']} {ad:.0f}NM×{config.ALT_PHASE_FACTOR}"
+        alt_note = (f", 备降 {alt_ap['icao']} {ad:.0f}NM"
+                    f"×{perf.FUEL_PHASE['alternate']}")
     else:
         warnings.append({"text": "无可用目的地备降场，需特殊放行授权",
                          "severity": "high"})
@@ -82,7 +84,8 @@ def exec_fuel(ctx, inputs, params):
     crew_ops = float(params.get("crew_ops_kg", 900))
     for _ in range(2):
         est_ldw = (ac["oew_kg"] + crew_ops) + traffic + contingency + alt_fuel + reserve
-        wfactor = min(1.2, max(0.8, est_ldw / ac["mlw_kg"]))
+        # Step 2：储备重量相关性改查表（替代 0.8~1.2 打折）
+        wfactor = perf.reserve_weight_factor(est_ldw / ac["mlw_kg"])
         reserve = config.FINAL_RESERVE_H * holding * wfactor
 
     # 121.663(b) 运行因素（结构化，部分默认评估）

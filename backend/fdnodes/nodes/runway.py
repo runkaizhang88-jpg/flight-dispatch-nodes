@@ -9,6 +9,7 @@ import re
 
 from .. import config
 from ..engine.registry import NodeDef, Socket, Widget, register
+from ..services import performance as perf
 from ..services.weather import (crosswind_component, headwind_component,
                                 surface_state)
 from .common import inner
@@ -67,7 +68,7 @@ def exec_runway(ctx, inputs, params):
 
     pa_dep = _pressure_altitude(flight["dep"]["elevation_ft"],
                                 (dep_w or {}).get("qnh_hpa"))
-    surf_factor = {"dry": 1.0, "wet": 1.18, "contaminated": 1.35}[state]
+    surf_factor = perf.SURF_FACTOR[state]
 
     wf_to = 0.75 + 0.25 * (min(tow, ac["mtow_kg"]) / ac["mtow_kg"]) ** 1.5
     ef_to = 1 + ac["alt_penalty_per_1000ft"] * (pa_dep / 1000) \
@@ -85,7 +86,8 @@ def exec_runway(ctx, inputs, params):
             gusty = max(steady or 0, wd.get("wind_gust_kt") or 0) or None
             hw = headwind_component(wd.get("wind_dir"), steady, true_h)
             xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
-            d = ac["takeoff_base_m"] * wf_to * ef_to * surf_factor - hw * 18
+            d = ac["takeoff_base_m"] * wf_to * ef_to * surf_factor \
+                - hw * perf.TAKEOFF_HW_COEF_M_PER_KT
             d = max(400, round(d))
             # 审查修复：内移入口只影响对应着陆方向，起飞用全长
             avail_to = rwy["length_m"]
@@ -124,8 +126,8 @@ def exec_runway(ctx, inputs, params):
         + ac["temp_penalty_per_10c"] * max(0, (d_temp - 20) / 10)
     dest_mag = flight["dest"].get("mag_variance_deg", 0)
     # 121.195/121.197：喷气机着陆需用距离 ≤ 目的地 LDA 的 60%，湿跑道 ×1.15
-    lda_factor = 0.60
-    wet_mult = 1.15 if d_state in ("wet", "contaminated") else 1.0
+    lda_factor = perf.LDA_FACTOR
+    wet_mult = perf.WET_MULT if d_state in ("wet", "contaminated") else 1.0
     ld_candidates = []
     for rwy in flight["dest"]["runways"]:
         for heading in runway_headings(rwy["name"]):
@@ -135,7 +137,8 @@ def exec_runway(ctx, inputs, params):
             gusty = max(steady or 0, wd.get("wind_gust_kt") or 0) or None
             hw = headwind_component(wd.get("wind_dir"), steady, true_h)
             xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
-            d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d - hw * 12
+            d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d \
+                - hw * perf.LANDING_HW_COEF_M_PER_KT
             d = max(350, round(d))
             # 审查修复：内移入口只扣对应着陆方向，反向着陆与起飞用全长
             lda = rwy["length_m"]

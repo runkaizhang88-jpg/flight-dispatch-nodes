@@ -7,6 +7,7 @@
   · 备降场取值空安全（不再对空列表取下标崩溃）；
   · 121.696 要素、UTC 时间戳、provenance 修正（见 v1.2.0）。
 """
+import hashlib
 import json
 import uuid
 from datetime import datetime, timezone
@@ -265,16 +266,35 @@ def exec_release(ctx, inputs, params):
             },
         },
         "provenance": {"data_sources": sources or None, "note": prov_note},
+        # Step 3：可复现性 —— run_id/规则版本/数据版本/输入快照/放行单哈希
         "exec_id": uuid.uuid4().hex[:8],
+        "run_id": uuid.uuid4().hex[:12],
+        "rule_version": config.RULE_VERSION,
+        "data_version": config.DATA_VERSION,
+        "input_snapshot": {
+            "callsign": flight.get("callsign"),
+            "dep": flight.get("dep", {}).get("icao"),
+            "dest": flight.get("dest", {}).get("icao"),
+            "aircraft": ac.get("type"),
+            "pax": flight.get("pax"),
+            "cargo_kg": flight.get("cargo_kg"),
+            "route_distance_nm": route.get("distance_nm"),
+        },
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "note": "教学演示系统：真实放行须由持照签派员按 CCAR-121 执行，本结果仅供参考",
     }
-    # 审查修复：放行单落盘审计（执行编号+决策+时间），不再只随响应返回
+    # 放行单哈希归档（可审计/可追溯）
+    report["record_hash"] = hashlib.sha256(
+        json.dumps(report, sort_keys=True, default=str,
+                   ensure_ascii=False).encode()).hexdigest()[:16]
+    # 审查修复：放行单落盘审计（执行编号+决策+时间+哈希），不再只随响应返回
     try:
         audit_dir = config.WORKFLOW_DIR
         audit_dir.mkdir(parents=True, exist_ok=True)
         with open(audit_dir / "release_audit.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"exec_id": report["exec_id"],
+                                "run_id": report["run_id"],
+                                "record_hash": report["record_hash"],
                                 "decision": decision,
                                 "flight_no": flight.get("callsign"),
                                 "generated_at": report["generated_at"]},

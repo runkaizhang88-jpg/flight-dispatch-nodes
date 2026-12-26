@@ -8,10 +8,19 @@
   3. 每个节点记录状态 / 日志 / 耗时 / 输出，任何节点失败
      则其下游标记为 skipped（与 ComfyUI 行为一致）。
 """
+import hashlib
+import json
 from collections import deque
 from dataclasses import dataclass, field
 
 from .registry import get_node_def
+
+
+def _hash_obj(obj) -> str:
+    """稳定哈希（用于节点结果缓存键）。"""
+    return hashlib.sha256(
+        json.dumps(obj, sort_keys=True, default=str, ensure_ascii=False)
+        .encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -25,17 +34,22 @@ class NodeResult:
 
 
 class ExecutionContext:
-    """执行上下文：共享数据服务、天气缓存等跨节点资源。"""
+    """执行上下文：数据源（DataProvider 协议）、节点结果缓存等跨节点资源。
 
-    def __init__(self):
-        self._data = None
+    Step 1：data 改为 DataProvider（默认 JsonProvider），节点不依赖具体存储；
+    Step 3：cache 用于节点结果缓存（类型+参数+上游哈希），改一个参数只重算下游。
+    """
+
+    def __init__(self, provider=None, cache=None):
+        self._provider = provider
+        self.cache = cache if cache is not None else {}
 
     @property
     def data(self):
-        if self._data is None:
-            from ..data.store import DataStore
-            self._data = DataStore()
-        return self._data
+        if self._provider is None:
+            from ..providers import JsonProvider
+            self._provider = JsonProvider()
+        return self._provider
 
     def log(self, collector: list, msg: str):
         collector.append(msg)
@@ -161,6 +175,7 @@ class WorkflowGraph:
             ndef = get_node_def(node["type"])
             # 组装输入
             inputs = {}
+            up_hashes = []
             for e in incoming[nid]:
                 up = results.get(e["from"])
                 if up is None or up.status != "ok":
@@ -170,21 +185,30 @@ class WorkflowGraph:
                     emit(nid, res)   # 审查修复：skipped 也实时推送
                     break
                 inputs[e["to_socket"]] = up.outputs.get(e["from_socket"])
+                up_hashes.append(_hash_obj(up.outputs.get(e["from_socket"])))
             else:
-                # 执行
+                params = dict(node.get("params") or {})
+                for w in ndef.widgets:
+                    params.setdefault(w.id, w.default)
+                # Step 3：节点结果缓存键 = (类型, 参数, 上游哈希)
+                ckey = _hash_obj({"t": node["type"], "p": params,
+                                  "u": sorted(up_hashes)})
                 t0 = time.perf_counter()
+                if ckey in ctx.cache:
+                    res.outputs = ctx.cache[ckey]
+                    res.logs = [f"[{ndef.title}] 缓存命中（输入未变，跳过重算）"]
+                    res.status = "ok"
+                    res.duration_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    emit(nid, res)
+                    continue
                 try:
                     if ndef.execute is None:
                         raise RuntimeError("节点未实现执行函数")
-                    params = dict(node.get("params") or {})
-                    # widget 默认值补齐
-                    for w in ndef.widgets:
-                        params.setdefault(w.id, w.default)
                     res.outputs = ndef.execute(ctx, inputs, params) or {}
-                    # 节点自身日志从 outputs 提升到 NodeResult.logs，前端可见
                     res.logs = list(res.outputs.pop("logs", None) or [])
                     res.logs.append(f"[{ndef.title}] 执行完成")
                     res.status = "ok"
+                    ctx.cache[ckey] = res.outputs
                 except Exception as exc:  # noqa: BLE001
                     res.status = "error"
                     res.error = f"{type(exc).__name__}: {exc}"

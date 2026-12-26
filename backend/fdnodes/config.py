@@ -75,5 +75,9 @@ OPERATOR = os.getenv("FD_OPERATOR", "DEMO OPS（教学演示运行）")
 # 运行地时区偏移（小时），北京默认 +8
 TZ_OFFSET_H = float(os.getenv("FD_TZ_OFFSET_H", "8"))
 
+# Step 3：规则/数据版本（进 YAML 前的占位，便于可复现归档）
+RULE_VERSION = os.getenv("FD_RULE_VERSION", "ccar121-edu-1.14")
+DATA_VERSION = os.getenv("FD_DATA_VERSION", "local-json-2026-12")
+
 WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))
 FRONTEND_DIR = Path(os.getenv("FD_FRONTEND", str(BASE_DIR / "frontend")))
