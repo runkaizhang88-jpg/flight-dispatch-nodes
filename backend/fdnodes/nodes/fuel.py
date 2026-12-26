@@ -38,8 +38,9 @@ def exec_fuel(ctx, inputs, params):
         wind_factor = 1.0
         wind_note = ", 未提供巡航风数据, 不修正"
 
-    trip_h = dist_nm / cruise
-    trip = trip_h * ff * wind_factor
+    # 审查修复：trip_hours 与油量同口径（含风修正），报告时间/油量一致
+    trip_h = dist_nm / cruise * wind_factor
+    trip = trip_h * ff
 
     # 121.657(b)(3): max(10% 航程油, 目的地 1500ft 等待 15min)
     _pct = params.get("contingency_pct")
@@ -55,32 +56,26 @@ def exec_fuel(ctx, inputs, params):
             raise ValueError(f"手填备降场 {override} 不在数据库中，请核实 ICAO")
     if alt_ap is None:
         alt_ap = pick_alternate(ctx, flight, route, inputs.get("weather"))
-    # 审查修复：手填备降场优先且只用它计油；未手填才在航路备降场中取最远者
-    if override:
-        far_ap, far_dist = alt_ap, haversine_nm(flight["dest"], alt_ap) * config.ALTERNATE_DETOUR
-    else:
-        far_ap, far_dist = alt_ap, 0.0
-        for a in (route.get("alternates_dest") or []):
-            ap = ctx.data.airport(a)
-            if ap and ap["icao"] not in (flight["dep"]["icao"], flight["dest"]["icao"]):
-                d = haversine_nm(flight["dest"], ap) * config.ALTERNATE_DETOUR
-                if d > far_dist:
-                    far_dist, far_ap = d, ap
+    # 审查修复：与气象/改航/放行单同一选定备降场计油，不再另取"最远"造成口径不一
     alt_fuel, alt_note = 0.0, ""
-    if far_ap:
-        ad = far_dist or haversine_nm(flight["dest"], far_ap) * config.ALTERNATE_DETOUR
+    if alt_ap:
+        ad = haversine_nm(flight["dest"], alt_ap) * config.ALTERNATE_DETOUR
         alt_fuel = ad / cruise * ff * config.ALT_PHASE_FACTOR \
             + ac.get("go_around_kg", 0)
-        alt_note = f", 最远备降 {far_ap['icao']} {ad:.0f}NM×{config.ALT_PHASE_FACTOR}"
+        alt_note = f", 备降 {alt_ap['icao']} {ad:.0f}NM×{config.ALT_PHASE_FACTOR}"
     else:
         warnings.append({"text": "无可用目的地备降场，需特殊放行授权",
                          "severity": "high"})
 
-    # 121.657(b)(5)/(c): 30min 等待，型别流量×预计落地重量修正（教学简化）
+    # 121.657(b)(5)/(c): 30min 等待，型别流量×预计落地重量修正
+    # 审查修复：落地重量=OEW+业载+落地时仍留油量(应急+备降+储备)，两遍迭代，
+    # 与 weight_balance 的 est_ldw 口径一致，不再用 0.1*(taxi+trip) 近似。
     traffic = flight["pax"] * 84 + flight["cargo_kg"]
-    est_ldw = ac["oew_kg"] + traffic + (taxi + trip) * 0.1
-    wfactor = min(1.2, max(0.8, est_ldw / ac["mlw_kg"]))
-    reserve = config.FINAL_RESERVE_H * holding * wfactor
+    reserve = config.FINAL_RESERVE_H * holding
+    for _ in range(2):
+        est_ldw = ac["oew_kg"] + traffic + contingency + alt_fuel + reserve
+        wfactor = min(1.2, max(0.8, est_ldw / ac["mlw_kg"]))
+        reserve = config.FINAL_RESERVE_H * holding * wfactor
 
     # 121.663(b) 运行因素（结构化，部分默认评估）
     atc_delay_min = float(params.get("atc_delay_min") or 0)
@@ -113,7 +108,7 @@ def exec_fuel(ctx, inputs, params):
         "contingency_basis": f"max({pct}%×航程, "
                              f"{config.CONTINGENCY_MIN_H*60:.0f}min×{holding}kg/h)",
         "alternate_kg": round(alt_fuel),
-        "alternate_icao": far_ap["icao"] if far_ap else None,
+        "alternate_icao": alt_ap["icao"] if alt_ap else None,
         "final_reserve_kg": round(reserve),
         "reserve_basis": f"30min×{holding}kg/h×落地重量因子{wfactor:.2f}",
         "ops_kg": round(ops_fuel),

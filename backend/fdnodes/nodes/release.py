@@ -81,6 +81,13 @@ def exec_release(ctx, inputs, params):
             if isinstance(val, dict):
                 if val.get("sources"):
                     sources.update(val["sources"])
+                meta = val.get("_meta")
+                if isinstance(meta, dict):
+                    if meta.get("sources"):
+                        sources.update(meta["sources"])
+                    # 审查修复：wx_full 直连时从 _meta 取气象告警，不再丢失
+                    if isinstance(meta.get("warnings"), list):
+                        _add("wx_full", meta["warnings"])
                 if isinstance(val.get("warnings"), list):
                     _add("wx_full", val["warnings"])
             continue

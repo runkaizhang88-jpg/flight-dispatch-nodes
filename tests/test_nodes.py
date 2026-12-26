@@ -336,8 +336,11 @@ def test_estimated_route_alternate_fallback(monkeypatch):
     r = _mk("ZBAA", "ZUUU").run(ExecutionContext())   # ZBAA-ZUUU 不在航路表
     assert r["ok"], r["errors"]
     plan = r["results"]["fu"]["outputs"]["fuel"]
-    assert plan["alternate_icao"]                      # 回退备降场存在
-    assert r["results"]["rl"]["outputs"]["report"]["decision"] != ""
+    # 审查修复：库内无 250NM 内备降场时保守返回 None 并发 high 告警，
+    # 不再静默把 300+NM 外机场当目的地备降
+    assert plan["alternate_icao"] is None
+    assert any(w["severity"] == "high" for w in
+               r["results"]["fu"]["outputs"]["warnings"])
 
 
 def test_invalid_alternate_raises(monkeypatch):

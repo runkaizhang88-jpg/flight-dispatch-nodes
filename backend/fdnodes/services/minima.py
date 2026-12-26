@@ -124,7 +124,7 @@ def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
             add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
         high_vis, ceil_ft = config.DEST_VIS_M + add_vis, config.DEST_CEIL_FT + add_ceil
     w += _vis_warnings(_vis_value(parsed), icao, "备降",
-                       low_m=config.DEST_VIS_MED_M, med_m=config.DEST_VIS_MED_M,
+                       low_m=config.DEST_VIS_LOW_M, med_m=config.DEST_VIS_MED_M,
                        high_m=high_vis)
     for c in parsed.get("clouds", []):
         if not c.get("is_ceiling"):

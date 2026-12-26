@@ -1,0 +1,38 @@
+{
+  "name": "放行全链路示例-签派放行",
+  "nodes": [
+    { "id": "f1", "type": "flight_input", "x": 20, "y": 60, "params": { "callsign": "CES2131", "dep": "ZBAA", "dest": "ZSSS", "aircraft": "B737-800", "pax": 160, "cargo_kg": 800, "alternate": "" } },
+    { "id": "r1", "type": "route_plan", "x": 300, "y": 20, "params": {} },
+    { "id": "w1", "type": "weather_node", "x": 300, "y": 160, "params": {} },
+    { "id": "n1", "type": "notam_node", "x": 300, "y": 300, "params": {} },
+    { "id": "fu", "type": "fuel_node", "x": 600, "y": 40, "params": {} },
+    { "id": "wb", "type": "weight_balance", "x": 600, "y": 220, "params": {} },
+    { "id": "ra", "type": "runway_analysis", "x": 600, "y": 380, "params": {} },
+    { "id": "rl", "type": "release_node", "x": 900, "y": 200, "params": {} }
+  ],
+  "edges": [
+    { "from": "f1", "from_socket": "flight", "to": "r1", "to_socket": "flight" },
+    { "from": "f1", "from_socket": "flight", "to": "w1", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "w1", "to_socket": "route" },
+    { "from": "f1", "from_socket": "flight", "to": "n1", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "n1", "to_socket": "route" },
+    { "from": "f1", "from_socket": "flight", "to": "fu", "to_socket": "flight" },
+    { "from": "r1", "from_socket": "route", "to": "fu", "to_socket": "route" },
+    { "from": "w1", "from_socket": "weather", "to": "fu", "to_socket": "weather" },
+    { "from": "f1", "from_socket": "flight", "to": "wb", "to_socket": "flight" },
+    { "from": "fu", "from_socket": "fuel", "to": "wb", "to_socket": "fuel" },
+    { "from": "f1", "from_socket": "flight", "to": "ra", "to_socket": "flight" },
+    { "from": "w1", "from_socket": "weather", "to": "ra", "to_socket": "weather" },
+    { "from": "wb", "from_socket": "weights", "to": "ra", "to_socket": "weights" },
+    { "from": "r1", "from_socket": "route", "to": "rl", "to_socket": "route" },
+    { "from": "w1", "from_socket": "warnings", "to": "rl", "to_socket": "weather" },
+    { "from": "n1", "from_socket": "notams", "to": "rl", "to_socket": "notams" },
+    { "from": "n1", "from_socket": "warnings", "to": "rl", "to_socket": "notam_warnings" },
+    { "from": "fu", "from_socket": "warnings", "to": "rl", "to_socket": "fuel" },
+    { "from": "fu", "from_socket": "fuel", "to": "rl", "to_socket": "fuel_plan" },
+    { "from": "wb", "from_socket": "weights", "to": "rl", "to_socket": "weights" },
+    { "from": "ra", "from_socket": "analysis", "to": "rl", "to_socket": "analysis" },
+    { "from": "f1", "from_socket": "flight", "to": "rl", "to_socket": "flight" },
+    { "from": "w1", "from_socket": "weather", "to": "rl", "to_socket": "wx_full" }
+  ]
+}

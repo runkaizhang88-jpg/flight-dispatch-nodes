@@ -151,7 +151,10 @@ def exec_weather(ctx, inputs, params):
     # 审查修复：把溯源/ TAF 评估内嵌进 weather 主输出(_meta)，
     # 使直连 weather 插槽的下游（release）也能正确溯源
     weather["_meta"] = {"sources": sources, "taf_assess": taf_assess_all,
-                        "alternate_icao": alt_ap["icao"] if alt_ap else None}
+                        "alternate_icao": alt_ap["icao"] if alt_ap else None,
+                        # 审查修复：_meta 携带 warnings，直连 weather 插槽的
+                        # release 也能拿到气象告警（不必额外接 warnings 线）
+                        "warnings": warnings}
 
     return {"weather": weather, "taf": taf, "taf_all": taf_all,
             "taf_assess": assess,

@@ -4,7 +4,7 @@
 审查修复：数据为模拟库时显式标注 source=simulated；
 库内无有效期内通告时发出 medium 告警，不再静默归零当作"无通告"。
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from ..engine.registry import NodeDef, Socket, register
 
@@ -22,22 +22,29 @@ def exec_notam(ctx, inputs, params):
     flight = inputs.get("flight")
     if not flight:
         raise ValueError("需要连接『飞行任务输入』节点")
+    # 审查修复：机场集合含自动选定备降场（与气象/改航同口径）
+    from .common import pick_alternate
+    r_in = inputs.get("route") or {}
+    route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
     icaos = [flight["dep"]["icao"], flight["dest"]["icao"]]
-    if flight.get("alternate"):
-        icaos.append(flight["alternate"])
+    alt = pick_alternate(ctx, flight, route, None)
+    if alt:
+        icaos.append(alt["icao"])
     icao_set = set(icaos)
 
-    now = datetime.now(timezone.utc)
+    # 审查修复：按航班时间窗（STD 起 ~12h）而非"当前时刻"筛有效期
+    ref = flight.get("std_utc") or datetime.now(timezone.utc)
+    win_end = ref + timedelta(hours=12)
     hits, expired, future = [], 0, 0
     for n in ctx.data.notams():
         if not (set(n.get("affected", [])) & icao_set):
             continue
         vf, vt = _parse_iso(n.get("valid_from")), _parse_iso(n.get("valid_to"))
-        if vf and now < vf:
-            future += 1
-            continue
-        if vt and now > vt:
+        if vt and vt < ref:
             expired += 1
+            continue
+        if vf and vf > win_end:
+            future += 1
             continue
         hits.append(n)
 
@@ -60,7 +67,8 @@ def exec_notam(ctx, inputs, params):
 register(NodeDef(
     type="notam_node", title="NOTAM 核查", category="情报",
     description="影响机场集合 + 有效期窗口筛查；模拟数据源显式标注；全过期时告警",
-    inputs=[Socket("flight", "航班信息", "flight")],
+    inputs=[Socket("flight", "航班信息", "flight"),
+            Socket("route", "航路信息", "route")],
     outputs=[Socket("notams", "通告列表", "list"), Socket("warnings", "告警", "list")],
     widgets=[],
     execute=exec_notam,

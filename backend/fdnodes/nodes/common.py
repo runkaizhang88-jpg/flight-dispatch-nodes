@@ -54,15 +54,21 @@ def pick_alternate(ctx, flight, route, weather=None):
     使非内置航线不再必然报"无可用备降场"。weather 传入时按天气评分。
     """
     dep, dest = flight["dep"]["icao"], flight["dest"]["icao"]
+    # 审查修复：手填 flight.alternate 优先，与气象/改航/燃油同口径
+    if flight.get("alternate"):
+        ap = ctx.data.airport(flight["alternate"].upper())
+        if ap and ap["icao"] not in (dep, dest):
+            return ap
     cands = []
     for a in (route.get("alternates_dest") or []):
         ap = ctx.data.airport(a)
         if ap and a not in (dep, dest):
             cands.append(ap)
-    if not cands:  # 回退：库内距目的地最近的非起降机场
-        for ap in ctx.data.airports():
-            if ap["icao"] not in (dep, dest):
-                cands.append(ap)
+    if not cands:  # 回退：库内距目的地最近且在合理半径内的非起降机场
+        fb = [ap for ap in ctx.data.airports()
+              if ap["icao"] not in (dep, dest)
+              and haversine_nm(flight["dest"], ap) <= 250]
+        cands = fb
     if not cands:
         return None
 

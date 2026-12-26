@@ -63,8 +63,9 @@ def exec_weight_balance(ctx, inputs, params):
     mac_pct = round(mac * 100, 1)
     lo, hi = config.CG_MAC_MIN * 100, config.CG_MAC_MAX * 100
     if mac_pct < lo or mac_pct > hi:
+        # 审查修复：超包线属硬性限制 → high（此前 medium 只到 CAUTION）
         warnings.append({"text": f"重心 MAC {mac_pct}% 超出运行包线({lo:.0f}-{hi:.0f}%)，需配平",
-                         "severity": "medium"})
+                         "severity": "high"})
 
     weights = {
         "oew_kg": round(oew), "traffic_kg": round(traffic),
