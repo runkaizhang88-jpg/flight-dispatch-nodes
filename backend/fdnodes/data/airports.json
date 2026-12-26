@@ -20,8 +20,10 @@
     "icao": "ZSPD", "iata": "PVG", "name": "上海浦东国际机场",
     "lat": 31.1443, "lon": 121.8083, "elevation_ft": 13,
     "runways": [
-      {"name": "16L/34R", "length_m": 3800, "surface": "沥青", "ils": "CAT II"},
-      {"name": "16R/34L", "length_m": 3800, "surface": "沥青", "ils": "CAT II"}
+      {"name": "17L/35R", "length_m": 4000, "surface": "混凝土", "ils": "CAT II"},
+      {"name": "17R/35L", "length_m": 4000, "surface": "混凝土", "ils": "CAT II"},
+      {"name": "16L/34R", "length_m": 3800, "surface": "混凝土", "ils": "CAT II"},
+      {"name": "16R/34L", "length_m": 3800, "surface": "混凝土", "ils": "CAT II"}
     ]
   },
   {

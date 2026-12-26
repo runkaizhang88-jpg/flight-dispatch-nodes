@@ -67,9 +67,10 @@ def exec_divert(ctx, inputs, params):
         if not minima_ok:
             score = -100
         # 需油：当前位置→备降场，含复飞/进近相因子与复飞油
+        # 审查修复：与监控同口径乘巡航风修正因子
         dist = haversine_nm({"lat": pos["lat"], "lon": pos["lon"]}, ap)
-        required = dist / cruise * ff * config.ALT_PHASE_FACTOR \
-            + ac.get("go_around_kg", 0) + reserve
+        required = dist / cruise * ff * watch.get("wind_factor", 1.0) \
+            * config.ALT_PHASE_FACTOR + ac.get("go_around_kg", 0) + reserve
         feasible = (remaining >= required) and minima_ok
         if feasible:
             feasible_alts.append((score, icao))
@@ -82,9 +83,9 @@ def exec_divert(ctx, inputs, params):
     reasons = []
     if watch.get("dest_weather_bad"):
         reasons.append("目的地天气低于运行标准")
-    if remaining < reserve + contingency:
-        reasons.append(f"剩余油量 {remaining}kg 低于储备+应急线")
-    # 审查修复：与 flight_watch 的 MINIMUM FUEL 同口径（备降油+储备），
+    # 审查修复：应急油是放行前概念，不作飞行中告警线（与 flight_watch 同原则）；
+    # 飞行中油量线用"备降油+储备"(MINIMUM FUEL)。
+    # 与 flight_watch 的 MINIMUM FUEL 同口径（备降油+储备），
     # 避免"watch 报 MINIMUM FUEL 但 divert 仍 CONTINUE"的矛盾
     alt_fuel = watch.get("alternate_fuel_kg", 0)
     if remaining < alt_fuel + reserve:

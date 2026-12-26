@@ -7,6 +7,8 @@
   · 备降场取值空安全（不再对空列表取下标崩溃）；
   · 121.696 要素、UTC 时间戳、provenance 修正（见 v1.2.0）。
 """
+import json
+import uuid
 from datetime import datetime, timezone
 
 from .. import config
@@ -242,7 +244,10 @@ def exec_release(ctx, inputs, params):
                       "distance_nm": route.get("distance_nm"),
                       "cruise_fl": route.get("cruise_fl"),
                       "cruise_alt_m": route.get("cruise_alt_m")},
-            "takeoff_min_fuel_kg": plan.get("total_kg"),
+            # 审查修复：起飞最低油量扣除滑行油（与 weight_balance TOW 同口径）
+            "takeoff_min_fuel_kg": max(0, (plan.get("total_kg", 0) -
+                                           plan.get("taxi_kg", 0))) \
+                if isinstance(plan, dict) else plan.get("total_kg"),
             "fuel_breakdown": {k: plan.get(k) for k in
                                ("taxi_kg", "trip_kg", "contingency_kg",
                                 "alternate_kg", "final_reserve_kg", "ops_kg")},
@@ -260,9 +265,22 @@ def exec_release(ctx, inputs, params):
             },
         },
         "provenance": {"data_sources": sources or None, "note": prov_note},
+        "exec_id": uuid.uuid4().hex[:8],
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "note": "教学演示系统：真实放行须由持照签派员按 CCAR-121 执行，本结果仅供参考",
     }
+    # 审查修复：放行单落盘审计（执行编号+决策+时间），不再只随响应返回
+    try:
+        audit_dir = config.WORKFLOW_DIR
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        with open(audit_dir / "release_audit.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"exec_id": report["exec_id"],
+                                "decision": decision,
+                                "flight_no": flight.get("callsign"),
+                                "generated_at": report["generated_at"]},
+                               ensure_ascii=False) + "\n")
+    except OSError:
+        pass
     return {"report": report,
             "logs": [f"放行决策: {decision}（{len(highs)} high / "
                      f"{len(mediums)} medium），{len(warnings)} 条告警"]}

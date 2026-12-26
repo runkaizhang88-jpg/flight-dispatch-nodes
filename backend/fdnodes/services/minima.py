@@ -109,14 +109,17 @@ def _alt_is_cat2(alt_airport):
     return any(r.get("ils") == "CAT II" for r in rws), rws
 
 
-def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
+def check_alternate(parsed: dict, icao: str, alt_airport: dict = None,
+                    force_cat1: bool = False) -> list:
     """备降最低（121.643）。
 
     审查修复：CAT II 备降直接取 1200m/300ft（(e)(1) 云高≥90m、VIS/RVR≥1200m），
     不再叠加 +1600/+800；CAT I/非精密才按跑道数加档（+1600/400 或 +800/200）。
+    force_cat1：NOTAM ILS 检修时强制按 CAT I 加档（备降场也降级）。
     """
     w = []
     is_cat2, rws = _alt_is_cat2(alt_airport)
+    is_cat2 = is_cat2 and not force_cat1
     if parsed.get("cavok"):
         return w
     if is_cat2:

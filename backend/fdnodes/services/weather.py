@@ -123,10 +123,17 @@ def parse_metar(raw: str) -> dict:
                len(tokens))
     cur, trend = tokens[:cut], tokens[cut:]
 
-    for i, t in enumerate(cur):  # 能见度：米制/英制 SM/分式 SM（含 M 前缀、"1 1/2SM"）
-        m = re.match(r"^(\d{3,4})$", t)
-        if m and 100 <= int(t) <= 9999:
-            out["visibility_m"] = 10000 if t == "9999" else int(t)
+    # 审查修复：方向能见度（如 "2000 0800N"）取所有米制值的最低，不只取第一个
+    _vis_vals = []
+    for t in cur:
+        m = re.match(r"^(\d{3,4})(?:[NSEW])?$", t)
+        if m and 100 <= int(t[:4]) <= 9999:
+            _vis_vals.append(10000 if t[:4] == "9999" else int(t[:4]))
+    if _vis_vals:
+        out["visibility_m"] = min(_vis_vals)
+
+    for i, t in enumerate(cur):  # 英制 SM / 分式 SM（含 M 前缀、"1 1/2SM"）
+        if out["visibility_m"] is not None:
             break
         ms = re.match(r"^[MP]?(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
         if ms:
@@ -326,6 +333,12 @@ def parse_taf(raw: str) -> dict:
             cur["vis"] = 10000
             i += 1
             continue
+        # 审查修复：NSW（无重要天气）清除继承的云/天气，避免 BECMMG 继承后假 NO-GO
+        if t == "NSW":
+            cur["wx"] = []
+            cur["clouds"] = []
+            i += 1
+            continue
         # 审查修复：风正则需兼容 KT/MPS 后缀与阵风
         if re.match(r"^\d{3,5}(G\d{2,3})?(KT|MPS)$", t):
             i += 1
@@ -417,6 +430,9 @@ def _aerodrome_ts(wx_list):
     return any("雷暴" in w and "近场" not in w for w in (wx_list or []))
 
 
+_MISS = object()   # 负缓存哨兵：区分"未缓存"与"缓存了失败"
+
+
 def _cached(key):
     with _LOCK:
         hit = _CACHE.get(key)
@@ -459,7 +475,8 @@ def fetch_metar(icao: str) -> dict:
 def fetch_taf(icao: str):
     icao = (icao or "").upper()
     hit = _cached(f"taf:{icao}")
-    if hit is not None:
+    # 审查修复：负缓存生效（失败也缓存哨兵），避免每次执行重新请求 6s 超时
+    if hit is not None and hit is not _MISS:
         return hit
     result = None
     try:
@@ -473,7 +490,7 @@ def fetch_taf(icao: str):
                 result = {"raw": raw, "source": "live", "parsed": parse_taf(raw)}
     except Exception:
         result = None
-    _store(f"taf:{icao}", result)
+    _store(f"taf:{icao}", result if result is not None else _MISS)
     return result
 
 
@@ -507,9 +524,9 @@ def simulate_metar(icao: str) -> str:
     now = time.gmtime()
     rng = random.Random(f"{icao}-{time.strftime('%Y%m%d%H')}")
     lo, hi, foggy = _climate(icao, now.tm_mon)
-    dir_ = rng.choice([0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330])
-    spd = rng.randint(2, 22)
-    gust = f"G{spd + rng.randint(5, 18):02d}" if rng.random() < 0.3 else ""
+    # 审查修复：模拟风改确定性静风，避免离线时随机侧风/阵风刷出随机告警；
+    # 离线决策本即为 provisional（release 已标注模拟数据），不应随机。
+    dir_, spd, gust = 0, 0, ""
     # 审查修复：模拟观测默认良性（CAVOK 级），避免离线时随机刷出低能见度/
     # 雷暴而误触发 minima high / NO-GO；真实校核应接入实况后由 release 复核。
     vis = "9999"

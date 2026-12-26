@@ -74,7 +74,8 @@ register(NodeDef(
     description="影响机场集合 + 有效期窗口筛查；模拟数据源显式标注；全过期时告警",
     inputs=[Socket("flight", "航班信息", "flight"),
             Socket("route", "航路信息", "route")],
-    outputs=[Socket("notams", "通告列表", "list"), Socket("warnings", "告警", "list")],
+    outputs=[Socket("notams", "通告列表", "list"), Socket("warnings", "告警", "list"),
+             Socket("ils_affected", "ILS受影响机场", "list")],
     widgets=[],
     execute=exec_notam,
 ))

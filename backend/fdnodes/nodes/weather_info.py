@@ -8,7 +8,7 @@
 from datetime import datetime, timedelta, timezone
 
 from .. import config
-from ..engine.registry import NodeDef, Socket, register
+from ..engine.registry import NodeDef, Socket, Widget, register
 from ..services import minima
 from ..services.weather import fetch_many, fetch_taf, taf_window_assess
 from .common import inner, pick_alternate
@@ -19,16 +19,19 @@ def _best_ils(airport):
     return "CAT II" if "CAT II" in cats else "CAT I"
 
 
-def _ils_degraded(ctx):
-    """审查修复：NOTAM 参与计算 —— 有效期内 ILS/NAV 检修通告的机场进近设施降级。"""
+def _ils_degraded(ctx, ref=None):
+    """审查修复：NOTAM 参与计算 —— 航班时间窗内 ILS/NAV 检修通告的机场进近设施降级。
+
+    审查修复2：时间窗改用航班 STD~+12h（而非 now~now+12h），未来航班不漏判。
+    """
     from .notam import _parse_iso
-    now = datetime.now(timezone.utc)
+    ref = ref or datetime.now(timezone.utc)
     aff = set()
     for n in ctx.data.notams():
         vf, vt = _parse_iso(n.get("valid_from")), _parse_iso(n.get("valid_to"))
-        if vt and vt < now:
+        if vt and vt < ref:
             continue
-        if vf and vf > now + timedelta(hours=12):
+        if vf and vf > ref + timedelta(hours=12):
             continue
         if n.get("type") in ("NAV", "ILS") or "ILS" in \
                 (n.get("text_cn", "") + n.get("text_en", "")):
@@ -64,10 +67,12 @@ def exec_weather(ctx, inputs, params):
 
     warnings = []
     sources = {}
+    ils_aff = _ils_degraded(ctx, flight.get("std_utc"))
     dest_ils = _best_ils(flight["dest"])
-    # 审查修复：NOTAM ILS 检修使目的地进近设施降级（CAT II→CAT I）
-    if dest_ils == "CAT II" and flight["dest"]["icao"] in _ils_degraded(ctx):
+    # 审查修复：NOTAM ILS 检修使目的地进近设施降级（CAT II→CAT I），航班时间窗
+    if dest_ils == "CAT II" and flight["dest"]["icao"] in ils_aff:
         dest_ils = "CAT I"
+    alt_degraded = bool(alt_ap and alt_ap["icao"] in ils_aff)
 
     for icao, m in weather.items():
         if icao.startswith("_"):      # 跳过 _meta 等非机场键
@@ -88,16 +93,23 @@ def exec_weather(ctx, inputs, params):
         elif icao == flight["dest"]["icao"]:
             warnings += minima.check_approach(p, icao, dest_ils)
         elif alt_ap and icao == alt_ap["icao"]:
-            # 审查修复：只校"选定"备降场，未选中的候选不再拉高告警
-            warnings += minima.check_alternate(p, icao, ctx.data.airport(icao))
+            # 审查修复：只校"选定"备降场；NOTAM ILS 检修也作用于备降场（降级）
+            warnings += minima.check_alternate(p, icao, ctx.data.airport(icao),
+                                               force_cat1=alt_degraded)
 
     # ETA 时间轴
+    # 审查修复：ETA 与燃油/监控同口径，乘巡航风修正因子
+    cw_w = params.get("cruise_wind_kt")
+    wf_w = 1.0
+    if cw_w not in (None, "", 0):
+        wf_w = 1 + max(-0.15, min(0.15, float(cw_w) /
+                                  flight["aircraft"]["cruise_speed_kt"]))
     eta_utc = flight.get("std_utc")
     if eta_utc and route.get("distance_nm"):
         ac = flight["aircraft"]
-        trip_h = route["distance_nm"] / ac["cruise_speed_kt"]
+        trip_h = route["distance_nm"] / ac["cruise_speed_kt"] * wf_w
         eta_utc = eta_utc + timedelta(hours=trip_h)
-        eta_note = "ETA 按 STD+航程时间计算"
+        eta_note = "ETA 按 STD+航程时间(含风修正)计算"
     else:
         eta_utc = datetime.now(timezone.utc)
         eta_note = "无 STD/航路数据，ETA 退化为当前时刻"
@@ -193,6 +205,7 @@ register(NodeDef(
             Socket("route", "航路信息", "route")],
     outputs=[Socket("weather", "气象报告", "weather"),
              Socket("warnings", "告警", "list")],
-    widgets=[],
+    widgets=[Widget("cruise_wind_kt", "巡航顶风分量 kt(空=不修正, ETA同口径)",
+                    "number", None)],
     execute=exec_weather,
 ))

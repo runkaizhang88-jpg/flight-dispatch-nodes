@@ -454,6 +454,10 @@ function renderParams() {
 // ---------------- 执行 ----------------
 async function runGraph() {
   const status = $("#status");
+  const btn = $("#btn-run");
+  // 审查修复：执行中禁用按钮，避免连点起多条 SSE 流交错写 state.results
+  if (btn.disabled) return;
+  btn.disabled = true;
   status.textContent = "执行中…"; status.className = "status";
   wiresSvg.classList.add("flowing");
   state.results = { ok: true, results: {} };
@@ -508,6 +512,7 @@ async function runGraph() {
     status.textContent = "✗ 请求失败"; status.className = "status err";
   } finally {
     wiresSvg.classList.remove("flowing");
+    $("#btn-run").disabled = false;
     renderNodes();
   }
 }

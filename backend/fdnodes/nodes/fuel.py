@@ -30,16 +30,22 @@ def exec_fuel(ctx, inputs, params):
     taxi = float(ac.get("taxi_kg", 120)) if _taxi in (None, "") else float(_taxi)
 
     cw = params.get("cruise_wind_kt")
+    trip_h = dist_nm / cruise
     if cw not in (None, "", 0):
         cw = float(cw)
-        wind_factor = 1 + max(-0.15, min(0.15, cw / cruise))
-        wind_note = f", 巡航风修正 ×{wind_factor:.2f}"
+        # 审查修复：用正确公式 gs=v−cw、时间=dist/gs（此前 1+cw/v 线性近似偏低）；
+        # 过大风不再静默钳制，显式告警
+        gs = cruise - cw
+        if gs < cruise * 0.6:
+            warnings.append({"text": f"巡航风 {cw:+.0f}kt 过大，地速模型钳制，结果仅供参考",
+                             "severity": "medium"})
+            gs = cruise * 0.6
+        wind_factor = cruise / gs
+        trip_h = dist_nm / gs
+        wind_note = f", 巡航风修正 ×{wind_factor:.2f}(gs={gs:.0f}kt)"
     else:
         wind_factor = 1.0
         wind_note = ", 未提供巡航风数据, 不修正"
-
-    # 审查修复：trip_hours 与油量同口径（含风修正），报告时间/油量一致
-    trip_h = dist_nm / cruise * wind_factor
     trip = trip_h * ff
 
     # 121.657(b)(3): max(10% 航程油, 目的地 1500ft 等待 15min)
@@ -72,8 +78,10 @@ def exec_fuel(ctx, inputs, params):
     # 与 weight_balance 的 est_ldw 口径一致，不再用 0.1*(taxi+trip) 近似。
     traffic = flight["pax"] * 84 + flight["cargo_kg"]
     reserve = config.FINAL_RESERVE_H * holding
+    # 审查修复：与 weight_balance 同口径，OEW 加机组/勤务油(900)
+    crew_ops = float(params.get("crew_ops_kg", 900))
     for _ in range(2):
-        est_ldw = ac["oew_kg"] + traffic + contingency + alt_fuel + reserve
+        est_ldw = (ac["oew_kg"] + crew_ops) + traffic + contingency + alt_fuel + reserve
         wfactor = min(1.2, max(0.8, est_ldw / ac["mlw_kg"]))
         reserve = config.FINAL_RESERVE_H * holding * wfactor
 
