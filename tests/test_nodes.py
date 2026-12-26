@@ -673,3 +673,30 @@ def test_release_high_notam_nogo():
         "notams": [{"id": "X1", "severity": "high", "impact": "ILS 关闭"}],
     }, {})
     assert out["report"]["decision"] == "NO-GO"
+
+
+def test_side_effect_nodes_not_cached(monkeypatch):
+    """R16：气象/放行节点 cacheable=False，重复执行不命中缓存。"""
+    import fdnodes.nodes.weather_info as wmod
+    from fdnodes.engine.graph import ExecutionContext, WorkflowGraph
+    calls = {"n": 0}
+
+    def fake_fetch(icaos):
+        calls["n"] += 1
+        return {i: {"raw": "", "source": "simulated", "obs_time": "x",
+                    "parsed": parse_metar(f"{i} 250300Z 00000KT 9999 FEW040 10/00 Q1020 NOSIG")}
+                for i in icaos}
+
+    monkeypatch.setattr(wmod, "fetch_many", fake_fetch)
+    monkeypatch.setattr(wmod, "fetch_taf", lambda icao: None)
+    g = WorkflowGraph(
+        nodes=[{"id": "f", "type": "flight_input", "params": {
+            "callsign": "T", "dep": "ZBAA", "dest": "ZSSS",
+            "aircraft": "B737-800", "pax": 100, "cargo_kg": 0, "alternate": ""}},
+            {"id": "w", "type": "weather_node", "params": {}}],
+        edges=[{"from": "f", "from_socket": "flight", "to": "w",
+                "to_socket": "flight"}])
+    ctx = ExecutionContext()
+    g.run(ctx)
+    g.run(ctx)
+    assert calls["n"] == 2   # 两次执行都真实抓取，未命中缓存

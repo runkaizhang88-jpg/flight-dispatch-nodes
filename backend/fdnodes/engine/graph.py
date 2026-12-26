@@ -16,6 +16,9 @@ from dataclasses import dataclass, field
 from .registry import get_node_def
 
 
+_CACHE_MAX = 256   # 节点结果缓存上限（FIFO 淘汰）
+
+
 def _hash_obj(obj) -> str:
     """稳定哈希（用于节点结果缓存键）。"""
     return hashlib.sha256(
@@ -214,7 +217,10 @@ class WorkflowGraph:
                     res.logs.append(f"[{ndef.title}] 执行完成")
                     res.status = "ok"
                     if ckey is not None:
+                        # 审查修复：缓存设上限+FIFO 淘汰，防内存无限增长
                         ctx.cache[ckey] = res.outputs
+                        while len(ctx.cache) > _CACHE_MAX:
+                            ctx.cache.pop(next(iter(ctx.cache)))
                 except Exception as exc:  # noqa: BLE001
                     res.status = "error"
                     res.error = f"{type(exc).__name__}: {exc}"
