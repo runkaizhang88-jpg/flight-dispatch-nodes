@@ -137,10 +137,10 @@ def parse_metar(raw: str) -> dict:
     for t in cur:  # RVR 组（R36L/0800、R09/0800V0900、M/P 前缀）
         m = re.match(r"^R(\w{2,4})/([MP]?)(\d{4})", t)
         if m:
+            # 审查修复：M 前缀(低于最低)存 0 而非负值，避免负数参与比较
             out["rvr"][m.group(1)] = int(m.group(3))
-            if m.group(2):
-                out["rvr"][m.group(1)] = (int(m.group(3)) if m.group(2) == "P"
-                                          else -int(m.group(3)))
+            if m.group(2) == "M":
+                out["rvr"][m.group(1)] = 0
     for t in cur:  # VV 垂直能见度
         m = re.match(r"^VV(\d{3})$", t)
         if m:
@@ -300,20 +300,33 @@ def parse_taf(raw: str) -> dict:
             cur["vis"] = 10000
             i += 1
             continue
-        m = re.match(r"^(\d)(\d{3})$", t)   # 风 dddff(Gff)KT/MPS
-        if m and (t.endswith("KT") or t.endswith("MPS")):
+        # 审查修复：风正则需兼容 KT/MPS 后缀与阵风
+        if re.match(r"^\d{3,5}(G\d{2,3})?(KT|MPS)$", t):
+            i += 1
+            continue
+        if t.startswith("PROB"):      # 概率组暂不计入（教学简化）
+            i += 1
+            continue
+        if t == "P6SM" or t.startswith("P") and t.endswith("SM"):
+            (cur["tempo"][-1] if cur["tempo"] else cur)["vis"] = 10000
             i += 1
             continue
         m = re.match(r"^(FEW|SCT|BKN|OVC)(\d{3})$", t)
         if m:
-            cur["clouds"].append({"layer": m.group(1),
-                                  "base_ft": int(m.group(2)) * 100})
+            # 审查修复：TEMPO 组内的云写入 tempo，不再污染主时段 clouds
+            tgt = cur["tempo"][-1] if cur["tempo"] else cur
+            tgt.setdefault("clouds", []).append(
+                {"layer": m.group(1), "base_ft": int(m.group(2)) * 100})
             i += 1
             continue
         m4 = re.match(r"^(\d{4})$", t)
         if m4 and 100 <= int(t) <= 9999:
             (cur["tempo"][-1] if cur["tempo"] else cur)["vis"] = \
                 10000 if t == "9999" else int(t)
+            i += 1
+            continue
+        if t in ("RASN", "SNRA"):     # 雨夹雪组合码
+            (cur["tempo"][-1] if cur["tempo"] else cur)["wx"].append("雨夹雪")
             i += 1
             continue
         if _is_wx_token(t):

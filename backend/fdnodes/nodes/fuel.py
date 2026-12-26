@@ -25,7 +25,9 @@ def exec_fuel(ctx, inputs, params):
     holding = ac.get("holding_flow_kg_h", ff * 1.2)
     warnings = []
 
-    taxi = float(params.get("taxi_kg") or ac.get("taxi_kg", 120))
+    # 审查修复：显式 0 不再被 or 回退默认
+    _taxi = params.get("taxi_kg")
+    taxi = float(ac.get("taxi_kg", 120)) if _taxi in (None, "") else float(_taxi)
 
     cw = params.get("cruise_wind_kt")
     if cw not in (None, "", 0):
@@ -40,7 +42,8 @@ def exec_fuel(ctx, inputs, params):
     trip = trip_h * ff * wind_factor
 
     # 121.657(b)(3): max(10% 航程油, 目的地 1500ft 等待 15min)
-    pct = float(params.get("contingency_pct") or config.CONTINGENCY_PCT)
+    _pct = params.get("contingency_pct")
+    pct = float(config.CONTINGENCY_PCT) if _pct in (None, "") else float(_pct)
     contingency = max(trip * pct / 100, config.CONTINGENCY_MIN_H * holding)
 
     # 121.657(b)(4): 备降场选择（weather 评分）；燃油须覆盖最远备降场

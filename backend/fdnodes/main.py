@@ -37,7 +37,7 @@ config.WORKFLOW_DIR.mkdir(parents=True, exist_ok=True)
 import os
 STREAM_TIMEOUT = float(os.getenv("FD_STREAM_TIMEOUT", "60"))
 
-app = FastAPI(title="FlightDispatch Nodes", version="1.7.0",
+app = FastAPI(title="FlightDispatch Nodes", version="1.9.0",
               description="Node-graph flight dispatch workflow engine")
 
 _ctx = ExecutionContext()

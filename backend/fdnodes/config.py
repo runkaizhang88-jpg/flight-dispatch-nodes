@@ -7,7 +7,16 @@
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
+def _find_repo_root() -> Path:
+    """审查修复：pip 安装后 __file__ 在 site-packages，需向上找含 frontend 的仓库根。"""
+    p = Path(__file__).resolve()
+    for cand in [p, *p.parents]:
+        if (cand / "frontend").is_dir():
+            return cand
+    return Path(os.getenv("FD_BASE", str(p.parent.parent.parent)))
+
+
+BASE_DIR = _find_repo_root()
 
 HOST = os.getenv("FD_HOST", "127.0.0.1")
 PORT = int(os.getenv("FD_PORT", "8000"))
@@ -60,4 +69,4 @@ ALTERNATE_DETOUR = float(os.getenv("FD_ALT_DETOUR", "1.05"))
 OPERATOR = os.getenv("FD_OPERATOR", "DEMO OPS（教学演示运行）")
 
 WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))
-FRONTEND_DIR = BASE_DIR / "frontend"
+FRONTEND_DIR = Path(os.getenv("FD_FRONTEND", str(BASE_DIR / "frontend")))

@@ -537,3 +537,51 @@ def test_single_bad_direction_not_global_nogo():
     # 仍应推荐一个可用方向（不全局 high）
     assert an["recommended_takeoff"] or an["recommended_landing"]
     assert not any(w["severity"] == "high" and "方向" in w["text"] for w in out["warnings"])
+
+
+def test_estimated_route_not_GO_and_consistent():
+    """I-1：估算航路不得输出 GO，且 warnings 与 decision 一致。"""
+    from fdnodes.nodes.release import exec_release
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "TA", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 150, "cargo_kg": 0, "alternate": ""}
+    est_route = {"route": {"estimated": True, "distance_nm": 600,
+                           "segments": ["(估算)"], "alternates_dest": [],
+                           "cruise_fl": 330, "cruise_alt_m": 10100}}
+    out = exec_release(ctx, {
+        "flight": flight, "route": est_route,
+        "fuel_plan": {"fuel": {"total_kg": 5000, "warnings": []}},
+        "weights": {"weights": {"tow_kg": 60000, "warnings": []}},
+        "analysis": {"analysis": {"warnings": []}},
+        "wx_full": {"weather": {}, "sources": {"ZBAA": "live"},
+                    "warnings": []},
+        "notams": [],
+    }, {})
+    rep = out["report"]
+    assert rep["decision"] != "GO"
+    assert any("估算" in w["text"] for w in rep["warnings"])
+
+
+def test_duplicate_warnings_deduped():
+    """I-3：fuel 告警线与 fuel_plan 内嵌同一份 warnings 同接时去重。"""
+    from fdnodes.nodes.release import exec_release
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "TB", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 150, "cargo_kg": 0, "alternate": ""}
+    w = [{"text": "测试告警", "severity": "high"}]
+    out = exec_release(ctx, {
+        "flight": flight, "route": {"route": {"distance_nm": 600,
+                           "alternates_dest": []}},
+        "fuel": w,
+        "fuel_plan": {"fuel": {"total_kg": 5000, "warnings": w}},
+        "weights": {"weights": {"tow_kg": 60000, "warnings": []}},
+        "analysis": {"analysis": {"warnings": []}},
+        "wx_full": {"weather": {}, "sources": {}, "warnings": []},
+        "notams": [],
+    }, {})
+    texts = [x["text"] for x in out["report"]["warnings"] if x["text"] == "测试告警"]
+    assert len(texts) == 1

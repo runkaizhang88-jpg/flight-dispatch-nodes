@@ -64,10 +64,11 @@ def exec_weather(ctx, inputs, params):
         if icao == flight["dep"]["icao"]:
             warnings += minima.check_departure(
                 p, icao, engines=flight["aircraft"].get("engines", 2),
-                has_takeoff_alternate=False)
+                has_takeoff_alternate=bool(flight.get("takeoff_alternate")))
         elif icao == flight["dest"]["icao"]:
             warnings += minima.check_approach(p, icao, dest_ils)
-        else:  # 备降场：用其自身机场数据分档（审查修复）
+        elif alt_ap and icao == alt_ap["icao"]:
+            # 审查修复：只校"选定"备降场，未选中的候选不再拉高告警
             warnings += minima.check_alternate(p, icao, ctx.data.airport(icao))
 
     # ETA 时间轴
@@ -126,6 +127,9 @@ def exec_weather(ctx, inputs, params):
     # 审查修复：起飞场与备降场 TAF 也抓取并评估（此前只取目的地、抓了不评）
     taf_all = {flight["dest"]["icao"]: taf}
     taf_assess_all = {"dest": assess}
+    # 审查修复：起飞场 TAF 用 STD 窗口（而非 ETA 窗口），长航线不再错位
+    std_utc = flight.get("std_utc") or eta_utc
+    dep_win = (std_utc - timedelta(hours=1), std_utc + timedelta(hours=1))
     for extra, phase in ((flight["dep"]["icao"], "dep"),
                          (alt_ap["icao"] if alt_ap else None, "alt")):
         if not extra:
@@ -133,8 +137,9 @@ def exec_weather(ctx, inputs, params):
         t = fetch_taf(extra)
         taf_all[extra] = t
         if t:
-            a = taf_window_assess(t["parsed"], eta_utc - timedelta(hours=1),
-                                  eta_utc + timedelta(hours=3))
+            w_start, w_end = dep_win if phase == "dep" else \
+                (eta_utc - timedelta(hours=1), eta_utc + timedelta(hours=3))
+            a = taf_window_assess(t["parsed"], w_start, w_end)
             taf_assess_all[phase] = a
             if a["in_window"] and (a["has_ts"] or
                                    (a["worst_visibility_m"] is not None and

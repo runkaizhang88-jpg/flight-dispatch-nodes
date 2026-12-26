@@ -47,6 +47,12 @@ def exec_runway(ctx, inputs, params):
     dep_w = wdict.get(flight["dep"]["icao"], {}).get("parsed")
     dest_w = wdict.get(flight["dest"]["icao"], {}).get("parsed")
 
+    # 审查修复：VRB 变向风时侧风/顶风不确定，显式告警而非静默按 0 侧风
+    for nm, w in (("起飞", dep_w), ("目的", dest_w)):
+        if w and w.get("wind_variable"):
+            warnings.append({"text": f"{nm}机场 VRB 变向风，侧风/顶风校核不确定",
+                             "severity": "medium"})
+
     degraded = dep_w is None
     temp_c = (dep_w or {}).get("temp_c")
     if temp_c is None:

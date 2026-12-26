@@ -2,6 +2,7 @@
 """节点：改航决策（当前位置→备降场计需油 + 可达性筛选）。"""
 from .. import config
 from ..engine.registry import NodeDef, Socket, register
+from ..services import minima
 from ..services.weather import fetch_metar
 from .common import haversine_nm
 
@@ -24,7 +25,9 @@ def exec_divert(ctx, inputs, params):
     pos = watch.get("position") or flight["dep"]
 
     cand, seen = [], set()
-    for a in route.get("alternates_dest", []) or []:
+    # 审查修复：手填 flight.alternate 也纳入候选（表外城市对不再直接无备降）
+    for a in list(route.get("alternates_dest", []) or []) + \
+            [flight.get("alternate") or ""]:
         a = (a or "").upper()
         if not a or a in seen:
             continue
@@ -52,6 +55,10 @@ def exec_divert(ctx, inputs, params):
             score -= 20
         if any(c.get("base_ft") and c["base_ft"] < 400 for c in p.get("clouds", [])):
             score -= 20
+        # 审查修复：备降场天气低于最低标准 → 不可行（不只看油量）
+        mw = minima.check_alternate(p, icao, ap)
+        if any(x["severity"] == "high" for x in mw):
+            score = -100
         # 需油：当前位置→备降场，含复飞/进近相因子与复飞油
         dist = haversine_nm({"lat": pos["lat"], "lon": pos["lon"]}, ap)
         required = dist / cruise * ff * config.ALT_PHASE_FACTOR \

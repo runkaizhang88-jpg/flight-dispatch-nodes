@@ -57,34 +57,71 @@ def exec_release(ctx, inputs, params):
     r_in = inputs.get("route") or {}
     route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
 
+    def _add(src, ws):
+        for w in [_norm(x) for x in ws]:
+            warnings.append(w)
+            by_source.setdefault(src, []).append(w)
+
     for key, val in inputs.items():
-        if key in ("flight", "wx_full"):
+        if key == "flight":
             continue
         if key == "notams" and isinstance(val, list):
             notam_sevs = [n.get("severity", "low") for n in val
                           if isinstance(n, dict)]
             notam_ids = [n.get("id") for n in val if isinstance(n, dict)]
             continue
+        if key == "wx_full":
+            # 审查修复：wx_full 也携带 warnings（此前被 continue 跳过致漏接）
+            if isinstance(val, dict):
+                if val.get("sources"):
+                    sources.update(val["sources"])
+                if isinstance(val.get("warnings"), list):
+                    _add("weather", val["warnings"])
+            continue
         if isinstance(val, dict):
             if val.get("sources"):
                 sources.update(val["sources"])
-            ws = val.get("warnings")
-            if isinstance(ws, list):
-                ws = [_norm(w) for w in ws]
-                warnings += ws
-                by_source.setdefault(key, []).extend(ws)
+            if isinstance(val.get("warnings"), list):
+                _add(key, val["warnings"])
         elif isinstance(val, list):
-            ws = [_norm(w) for w in val]
-            warnings += ws
-            by_source.setdefault(key, []).extend(ws)
+            _add(key, val)
+
+    # 审查修复：notams 已接但无 notam_warnings 连线时，"无有效通告"也进决策
+    if "notams" in inputs and not notam_ids and "notam_warnings" not in inputs:
+        _add("notams", [{"text": "无有效航行通告，请人工确认 NOTAM 状态",
+                         "severity": "medium"}])
+
+    # 审查修复：告警去重（fuel 告警线与 fuel_plan 内嵌同一份 warnings 同接时）
+    seen, dedup = set(), []
+    for w in warnings:
+        k = (w.get("text"), w.get("severity"))
+        if k not in seen:
+            seen.add(k)
+            dedup.append(w)
+    warnings = dedup
+    by_source = {k: [w for w in v if (w.get("text"), w.get("severity")) in
+                     {(x.get("text"), x.get("severity")) for x in dedup}]
+                 for k, v in by_source.items()}
 
     # ---- 输入完备性门禁 ----
-    # 审查修复：不仅查 key 存在，还查值非空（None/空字典不得算已接）；
-    # notams 允许空列表（已接但无通告）。
+    # 审查修复：空 dict 不算已接；notams 空列表算已接（无通告）。
     def _present(k):
-        # 审查修复：已连接但告警为空列表也算"已接"；仅排除未接/None
-        return k in inputs and inputs.get(k) is not None
+        if k not in inputs:
+            return False
+        v = inputs.get(k)
+        if v is None:
+            return False
+        if k == "notams":
+            return True
+        if isinstance(v, dict):
+            return bool(v)
+        return True
     missing = [k for k in CORE_INPUTS if not _present(k)]
+
+    # 审查修复：估算航路告警在决策"之前"追加，避免 decision=GO 却带 medium 的矛盾
+    if route.get("estimated"):
+        warnings.append({"text": "表外城市对使用大圆估算航路，数据可靠性低",
+                         "severity": "medium"})
 
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
     highs = [w for w in warnings if w["severity"] == "high"]
@@ -102,9 +139,9 @@ def exec_release(ctx, inputs, params):
     else:
         decision, label = "GO", "正常放行"
 
-    # 审查修复：气象全部为模拟数据时不得输出 GO（降级 CAUTION），避免"假数据放行"
-    if decision == "GO" and sources and all(v == "simulated" for v in sources.values()):
-        decision, label = "CAUTION", "谨慎放行（气象均为模拟数据，建议接入实况后复核）"
+    # 审查修复：任一气象源为模拟即不得输出 GO（降级 CAUTION），避免"假数据放行"
+    if decision == "GO" and sources and any(v == "simulated" for v in sources.values()):
+        decision, label = "CAUTION", "谨慎放行（含模拟气象数据，建议接入实况后复核）"
 
     def _status(key):
         ws = by_source.get(key, [])
@@ -115,11 +152,6 @@ def exec_release(ctx, inputs, params):
         if key in missing:
             return "MISSING"
         return "PASS"
-
-    # 审查修复：表外城市对大圆估算航路不得给 PASS
-    if route.get("estimated"):
-        warnings.append({"text": "表外城市对使用大圆估算航路，数据可靠性低",
-                         "severity": "medium"})
 
     checklist = [
         {"item": "航路可行性",

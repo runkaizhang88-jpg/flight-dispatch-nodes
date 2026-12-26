@@ -2,7 +2,17 @@
 """节点：飞行任务输入（OBT 时间轴 + 载荷规范化）。"""
 from datetime import datetime, timedelta, timezone
 
+from ..data.store import DataStore
 from ..engine.registry import NodeDef, Socket, Widget, register
+
+
+def _aircraft_options():
+    return [a["type"] for a in DataStore().aircraft_types()]
+
+
+def _first_aircraft():
+    opts = _aircraft_options()
+    return opts[0] if opts else "B737-800"
 
 
 def exec_flight_input(ctx, inputs, params):
@@ -20,21 +30,29 @@ def exec_flight_input(ctx, inputs, params):
     if not ac:
         raise ValueError(f"机型 {params.get('aircraft')} 不存在")
 
-    # pax=0 与 pax=null 都要正确处理（审查修复：此前 int(None) 抛 TypeError）
+    # pax=0 与 pax=null 都要正确处理；负值拒绝（审查修复）
     p_raw = params.get("pax")
     if p_raw in (None, ""):
         pax = int(ac["pax"] * 0.85)   # 空值 → 按 85% 客座估算
     else:
         pax = int(p_raw)
+    if pax < 0:
+        raise ValueError(f"旅客人数不能为负: {pax}")
 
-    # OBT/ETA 时间轴：flight_date + STD（北京时），缺省用当前时刻
+    c_raw = params.get("cargo_kg")
+    cargo = 0.0 if c_raw in (None, "") else float(c_raw)
+    if cargo < 0:
+        raise ValueError(f"货邮重量不能为负: {cargo}")
+
+    # OBT/ETA 时间轴：flight_date + STD（北京时）
     flight_date = (params.get("flight_date") or "").strip()
     std = (params.get("std") or "").strip()
     std_utc = None
-    if flight_date and std:
+    if std:
+        # 审查修复：只填 STD 不填日期时用当天日期，不再静默忽略
+        date_part = flight_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
         try:
-            # 审查修复：必须带时区（aware），否则与 TAF 分段比较抛 TypeError
-            local = datetime.strptime(f"{flight_date} {std}", "%Y-%m-%d %H%M") \
+            local = datetime.strptime(f"{date_part} {std}", "%Y-%m-%d %H%M") \
                 .replace(tzinfo=timezone(timedelta(hours=8)))
             std_utc = local.astimezone(timezone.utc)
         except ValueError:
@@ -45,8 +63,10 @@ def exec_flight_input(ctx, inputs, params):
         "dep": a_dep, "dest": a_dest,
         "aircraft": ac,
         "pax": pax,
-        "cargo_kg": float(params.get("cargo_kg") or 0),
+        "cargo_kg": cargo,
         "alternate": (params.get("alternate") or "").upper(),
+        # 审查修复：起飞备降场不再是死参数，可显式指定
+        "takeoff_alternate": (params.get("takeoff_alternate") or "").upper() or None,
         "flight_date": flight_date or None,
         "std_utc": std_utc,
         "reg": (params.get("reg") or "").upper() or None,
@@ -67,8 +87,9 @@ register(NodeDef(
         Widget("callsign", "呼号", "str", "CES2131"),
         Widget("dep", "起飞机场 (ICAO)", "str", "ZBAA"),
         Widget("dest", "目的机场 (ICAO)", "str", "ZSSS"),
-        Widget("aircraft", "机型", "select", "B737-800",
-               ["B737-800", "A320-200", "A321neo", "B77W"]),
+        # 审查修复：机型下拉从数据动态读取，新增机型自动出现在前端
+        Widget("aircraft", "机型", "select", _first_aircraft(),
+               _aircraft_options()),
         Widget("flight_date", "飞行日期 YYYY-MM-DD(可空)", "str", ""),
         Widget("std", "预计起飞时刻 HHMM(北京时, 可空)", "str", ""),
         Widget("reg", "机尾号(可空)", "str", ""),

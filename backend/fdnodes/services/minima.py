@@ -117,13 +117,13 @@ def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
     add_vis, add_ceil = config.ALT_VIS_ADD_M, config.ALT_CEIL_ADD_FT
     if len(rws) >= 2:
         add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
-    if base_ceil == config.ALT_CEIL_CAT2_FT:
-        # 121.643(e)：CAT II/III 备降最低须机组/飞机资格（含 III 类一发失效进近能力）
-        w.append({"text": f"{icao} 备降采用 CAT II/III 最低，须核实机组/飞机资格"
-                          f"(含 III 类一发失效进近能力, 121.643(e))",
-                  "severity": "medium"})
     if parsed.get("cavok"):
         return w
+    if base_ceil == config.ALT_CEIL_CAT2_FT:
+        # 121.643(e)：CAT II/III 备降最低须机组/飞机资格；信息性 low（不拉 CAUTION）
+        w.append({"text": f"{icao} 备降采用 CAT II/III 最低，须核实机组/飞机资格"
+                          f"(含 III 类一发失效进近能力, 121.643(e))",
+                  "severity": "low"})
     w += _vis_warnings(_vis_value(parsed), icao, "备降",
                        low_m=config.DEST_VIS_MED_M, med_m=config.DEST_VIS_MED_M,
                        high_m=base_vis + add_vis)
