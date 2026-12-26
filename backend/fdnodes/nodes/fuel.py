@@ -107,6 +107,8 @@ def exec_fuel(ctx, inputs, params):
         "taxi_kg": round(taxi),
         "trip_kg": round(trip),
         "trip_hours": round(trip_h, 2),
+        # 审查修复：存储风修正因子，供监控/改航 fuel_to_dest 同口径计算
+        "wind_factor": round(wind_factor, 3),
         "contingency_kg": round(contingency),
         "contingency_basis": f"max({pct}%×航程, "
                              f"{config.CONTINGENCY_MIN_H*60:.0f}min×{holding}kg/h)",

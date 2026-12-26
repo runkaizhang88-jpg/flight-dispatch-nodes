@@ -81,7 +81,9 @@ def check_approach(parsed: dict, icao: str, ils_cat: str = "CAT I") -> list:
     if ils_cat == "CAT II":
         base_vis, base_ceil = config.ALT_VIS_CAT2_M, config.ALT_CEIL_CAT2_FT
     else:
-        base_vis, base_ceil = config.DEST_VIS_M, config.DEST_CEIL_FT
+        # 审查修复：无 RVR 时 CAT I 用能见度≥800m（121.550），有 RVR 才用 550
+        base_vis = 550 if parsed.get("rvr") else 800
+        base_ceil = config.DEST_CEIL_FT
     w += _vis_warnings(_vis_value(parsed), icao, "目的地进近",
                        low_m=config.DEST_VIS_LOW_M, med_m=config.DEST_VIS_MED_M,
                        high_m=base_vis)
@@ -97,43 +99,39 @@ def check_approach(parsed: dict, icao: str, ils_cat: str = "CAT I") -> list:
     return w
 
 
-def _alt_baseline(alt_airport):
-    """备降场自身进近设施对应的近似最低（CAT II→1200/300，否则 550/200）。"""
+def _alt_is_cat2(alt_airport):
     rws = (alt_airport or {}).get("runways", [])
-    best = "CAT I"
-    if any(r.get("ils") == "CAT II" for r in rws):
-        best = "CAT II"
-    if best == "CAT II":
-        return config.ALT_VIS_CAT2_M, config.ALT_CEIL_CAT2_FT, rws
-    return config.DEST_VIS_M, config.DEST_CEIL_FT, rws
+    return any(r.get("ils") == "CAT II" for r in rws), rws
 
 
 def check_alternate(parsed: dict, icao: str, alt_airport: dict = None) -> list:
-    """备降最低（121.643）：基线取备降场自身 ILS 近似最低，
-    再按备降场自身进近设施套数加档（1 套 +1600/400，≥2 套不同 +800/200）。"""
+    """备降最低（121.643）。
+
+    审查修复：CAT II 备降直接取 1200m/300ft（(e)(1) 云高≥90m、VIS/RVR≥1200m），
+    不再叠加 +1600/+800；CAT I/非精密才按跑道数加档（+1600/400 或 +800/200）。
+    """
     w = []
-    base_vis, base_ceil, rws = _alt_baseline(alt_airport)
-    # 审查修复：分档看"不同跑道"数（≥2 条跑道进近），而非 ILS 类别是否不同
-    add_vis, add_ceil = config.ALT_VIS_ADD_M, config.ALT_CEIL_ADD_FT
-    if len(rws) >= 2:
-        add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
+    is_cat2, rws = _alt_is_cat2(alt_airport)
     if parsed.get("cavok"):
         return w
-    if base_ceil == config.ALT_CEIL_CAT2_FT:
-        # 121.643(e)：CAT II/III 备降最低须机组/飞机资格；信息性 low（不拉 CAUTION）
-        w.append({"text": f"{icao} 备降采用 CAT II/III 最低，须核实机组/飞机资格"
-                          f"(含 III 类一发失效进近能力, 121.643(e))",
-                  "severity": "low"})
+    if is_cat2:
+        high_vis, ceil_ft = config.ALT_CAT2_VIS_M, config.ALT_CAT2_CEIL_FT
+        w.append({"text": f"{icao} 备降采用 CAT II 最低(1200m/300ft)，"
+                          f"须核实机组/飞机资格(121.643(e))", "severity": "low"})
+    else:
+        add_vis, add_ceil = config.ALT_VIS_ADD_M, config.ALT_CEIL_ADD_FT
+        if len(rws) >= 2:
+            add_vis, add_ceil = config.ALT_VIS_ADD2_M, config.ALT_CEIL_ADD2_FT
+        high_vis, ceil_ft = config.DEST_VIS_M + add_vis, config.DEST_CEIL_FT + add_ceil
     w += _vis_warnings(_vis_value(parsed), icao, "备降",
                        low_m=config.DEST_VIS_MED_M, med_m=config.DEST_VIS_MED_M,
-                       high_m=base_vis + add_vis)
+                       high_m=high_vis)
     for c in parsed.get("clouds", []):
         if not c.get("is_ceiling"):
             continue
         b = c.get("base_ft")
-        if b is not None and b < base_ceil + add_ceil:
-            # 审查修复：备降云底低于标准与目的地同条件一致 → high
+        if b is not None and b < ceil_ft:
             w.append({"text": f"{icao} 备降云底 {b}ft 低于备降参考云高 "
-                              f"{base_ceil + add_ceil}ft", "severity": "high"})
+                              f"{ceil_ft}ft", "severity": "high"})
     w += _ts_warnings(parsed.get("wx"), icao, "备降场")
     return w

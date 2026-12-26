@@ -55,7 +55,10 @@ def exec_flight_watch(ctx, inputs, params):
     alt_fuel = plan.get("alternate_kg", 0)
 
     # 预计落地剩油 = 当前剩油 − 当前位置到目的地的耗油
-    fuel_to_dest = dist_to_dest / ac["cruise_speed_kt"] * ac["fuel_flow_kg_h"]
+    # 审查修复：与燃油节点同口径，乘以巡航风修正因子
+    wf = plan.get("wind_factor", 1.0)
+    fuel_to_dest = dist_to_dest / ac["cruise_speed_kt"] * \
+        ac["fuel_flow_kg_h"] * wf
     est_landing_fuel = round(remaining - fuel_to_dest)
 
     warnings = []
@@ -91,6 +94,7 @@ def exec_flight_watch(ctx, inputs, params):
             "final_reserve_kg": reserve,
             "contingency_kg": contingency,   # 审查修复：写出供改航决策使用
             "alternate_fuel_kg": alt_fuel,
+            "wind_factor": wf,               # 审查修复：同口径供改航使用
             "eta_min": round(total_min - airborne_min, 1) if t < 1 else 0,
             "dest_weather_bad": dest_bad,
         },

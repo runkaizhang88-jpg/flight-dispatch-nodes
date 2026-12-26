@@ -585,3 +585,53 @@ def test_duplicate_warnings_deduped():
     }, {})
     texts = [x["text"] for x in out["report"]["warnings"] if x["text"] == "测试告警"]
     assert len(texts) == 1
+
+
+def test_release_checklist_maps_fuel_plan_source():
+    """R1：fuel_plan 带 high 时 checklist 燃油裕度应 FAIL（源键归一）。"""
+    from fdnodes.nodes.release import exec_release
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "TC", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 150, "cargo_kg": 0, "alternate": ""}
+    out = exec_release(ctx, {
+        "flight": flight, "route": {"route": {"distance_nm": 600,
+                           "alternates_dest": []}},
+        "fuel_plan": {"fuel": {"total_kg": 5000,
+                     "warnings": [{"text": "超油", "severity": "high"}]}},
+        "weights": {"weights": {"tow_kg": 60000, "warnings": []}},
+        "analysis": {"analysis": {"warnings": []}},
+        "wx_full": {"weather": {}, "sources": {}, "warnings": []},
+        "notams": [],
+    }, {})
+    rep = out["report"]
+    assert rep["decision"] == "NO-GO"
+    fuel_item = [c for c in rep["checklist"] if c["item"] == "燃油裕度"][0]
+    assert fuel_item["status"] == "FAIL"
+
+
+def test_divert_rejects_below_minima_alternate(monkeypatch):
+    """R2：备降场天气低于最低标准时不可行，不推荐。"""
+    from fdnodes.nodes.divert import exec_divert
+    import fdnodes.nodes.divert as dmod
+    # ZSPD 大雾 400m → 低于备降最低标准
+    monkeypatch.setattr(dmod, "fetch_metar",
+                        lambda icao: {"raw": "", "source": "simulated",
+                                      "obs_time": "x",
+                                      "parsed": parse_metar(
+                                          "ZSPD 250300Z 30005KT 0400 FG BKN002 10/09 Q1005 NOSIG")})
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "TD", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 100, "cargo_kg": 0, "alternate": ""}
+    route = {"route": {"distance_nm": 616, "alternates_dest": ["ZSPD"]}}
+    watch = {"watch": {"callsign": "TD", "position": {"lat": 36, "lon": 119},
+                       "fuel_remaining_kg": 9000, "final_reserve_kg": 1600,
+                       "contingency_kg": 400, "dist_to_dest_nm": 600,
+                       "dest_weather_bad": True}}
+    out = exec_divert(ctx, {"watch": watch, "flight": flight, "route": route}, {})
+    rep = out["divert"]
+    zspd = [a for a in rep["alternates"] if a["icao"] == "ZSPD"][0]
+    assert zspd["feasible"] is False

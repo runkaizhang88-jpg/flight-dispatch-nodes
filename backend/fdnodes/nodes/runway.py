@@ -87,8 +87,8 @@ def exec_runway(ctx, inputs, params):
             xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
             d = ac["takeoff_base_m"] * wf_to * ef_to * surf_factor - hw * 18
             d = max(400, round(d))
-            # 审查修复：停止道只属 ASDA，不计入起飞可用距离（不能当 TODA 打折）
-            avail_to = rwy["length_m"] - rwy.get("displaced_threshold_m", 0)
+            # 审查修复：内移入口只影响对应着陆方向，起飞用全长
+            avail_to = rwy["length_m"]
             margin = avail_to - d
             ok = margin >= min_margin
             # 审查修复：单方向超限只标记该方向不可用（medium），不全局 high；
@@ -137,8 +137,11 @@ def exec_runway(ctx, inputs, params):
             xw = crosswind_component(wd.get("wind_dir"), gusty, true_h)
             d = ac["landing_base_m"] * wf_ld * ef_ld * surf_d - hw * 12
             d = max(350, round(d))
-            # 内移入口：可用着陆距离 = 全长 − 内移入口
-            lda = rwy["length_m"] - rwy.get("displaced_threshold_m", 0)
+            # 审查修复：内移入口只扣对应着陆方向，反向着陆与起飞用全长
+            lda = rwy["length_m"]
+            if heading == rwy.get("displaced_heading") and \
+                    rwy.get("displaced_threshold_m"):
+                lda -= rwy["displaced_threshold_m"]
             required = d * wet_mult
             margin = lda - required
             ok = required <= lda_factor * lda   # 60% LDA 规则

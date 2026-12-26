@@ -44,16 +44,19 @@ def exec_flight_input(ctx, inputs, params):
     if cargo < 0:
         raise ValueError(f"货邮重量不能为负: {cargo}")
 
-    # OBT/ETA 时间轴：flight_date + STD（北京时）
+    # OBT/ETA 时间轴：flight_date + STD（本地时，时区可配）
+    from .. import config as _cfg
+    tz_off = float(getattr(_cfg, "TZ_OFFSET_H", 8))
     flight_date = (params.get("flight_date") or "").strip()
     std = (params.get("std") or "").strip()
     std_utc = None
     if std:
-        # 审查修复：只填 STD 不填日期时用当天日期，不再静默忽略
-        date_part = flight_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        # 审查修复：只填 STD 时用"本地时区当天"日期（北京 00:00-08:00 不再取到前一天）
+        now_local = datetime.now(timezone(timedelta(hours=tz_off)))
+        date_part = flight_date or now_local.strftime("%Y-%m-%d")
         try:
             local = datetime.strptime(f"{date_part} {std}", "%Y-%m-%d %H%M") \
-                .replace(tzinfo=timezone(timedelta(hours=8)))
+                .replace(tzinfo=timezone(timedelta(hours=tz_off)))
             std_utc = local.astimezone(timezone.utc)
         except ValueError:
             raise ValueError(f"STD 格式应为 HHMM，收到 '{std}'")
@@ -96,7 +99,9 @@ register(NodeDef(
         Widget("crew", "机组(可空)", "str", ""),
         Widget("pax", "旅客人数(空=85%客座)", "number", None),
         Widget("cargo_kg", "货邮重量 kg", "number", 800),
-        Widget("alternate", "备降场 (ICAO, 可空)", "str", ""),
+        Widget("alternate", "目的地备降场 (ICAO, 可空)", "str", ""),
+        # 审查修复：起飞备降场提供 Widget，前端可设置
+        Widget("takeoff_alternate", "起飞备降场 (ICAO, 可空)", "str", ""),
     ],
     execute=exec_flight_input,
 ))

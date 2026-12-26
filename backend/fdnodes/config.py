@@ -46,9 +46,12 @@ WATCH_TAXI_MIN = float(os.getenv("FD_WATCH_TAXI_MIN", "15"))
 # 起飞最低（121.667 未公布时）：双发/三发及以上
 DEP_VIS_TWIN_M = int(os.getenv("FD_DEP_VIS_TWIN", "1600"))
 DEP_VIS_TRIPLE_M = int(os.getenv("FD_DEP_VIS_TRIPLE", "800"))
-# CAT II 档：最低应低于 CAT I（审查修复：此前 1200/300 比 CAT I 550/200 更严，方向反了）
+# CAT II 进近最低（低于 CAT I，审查修复方向）
 ALT_VIS_CAT2_M = int(os.getenv("FD_ALT_VIS_CAT2", "300"))
 ALT_CEIL_CAT2_FT = int(os.getenv("FD_ALT_CEIL_CAT2", "100"))
+# CAT II 备降最低（121.643(e)(1)：云高≥90m、VIS/RVR≥1200m）
+ALT_CAT2_VIS_M = int(os.getenv("FD_ALT_CAT2_VIS", "1200"))
+ALT_CAT2_CEIL_FT = int(os.getenv("FD_ALT_CAT2_CEIL", "300"))
 # 备降加档：≥2 套不同跑道进近设施（+800m/+200ft）
 ALT_VIS_ADD2_M = int(os.getenv("FD_ALT_VIS_ADD2", "800"))
 ALT_CEIL_ADD2_FT = int(os.getenv("FD_ALT_CEIL_ADD2", "200"))
@@ -67,6 +70,9 @@ ALTERNATE_DETOUR = float(os.getenv("FD_ALT_DETOUR", "1.05"))
 
 # 放行单抬头（121.695 签派单要素之一）
 OPERATOR = os.getenv("FD_OPERATOR", "DEMO OPS（教学演示运行）")
+
+# 运行地时区偏移（小时），北京默认 +8
+TZ_OFFSET_H = float(os.getenv("FD_TZ_OFFSET_H", "8"))
 
 WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))
 FRONTEND_DIR = Path(os.getenv("FD_FRONTEND", str(BASE_DIR / "frontend")))

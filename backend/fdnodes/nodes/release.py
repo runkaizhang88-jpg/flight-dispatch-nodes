@@ -57,11 +57,18 @@ def exec_release(ctx, inputs, params):
     r_in = inputs.get("route") or {}
     route = r_in.get("route", r_in) if isinstance(r_in, dict) else (r_in or {})
 
+    # 审查修复：源键归一，使 checklist 查 fuel/weather/notams 时能收到
+    # fuel_plan/wx_full/notam_warnings 等插槽的告警
+    SRC_MAP = {"fuel_plan": "fuel", "wx_full": "weather",
+               "notam_warnings": "notams"}
+
     def _add(src, ws):
+        src = SRC_MAP.get(src, src)
         for w in [_norm(x) for x in ws]:
             warnings.append(w)
             by_source.setdefault(src, []).append(w)
 
+    no_valid_notam = False
     for key, val in inputs.items():
         if key == "flight":
             continue
@@ -71,25 +78,29 @@ def exec_release(ctx, inputs, params):
             notam_ids = [n.get("id") for n in val if isinstance(n, dict)]
             continue
         if key == "wx_full":
-            # 审查修复：wx_full 也携带 warnings（此前被 continue 跳过致漏接）
             if isinstance(val, dict):
                 if val.get("sources"):
                     sources.update(val["sources"])
                 if isinstance(val.get("warnings"), list):
-                    _add("weather", val["warnings"])
+                    _add("wx_full", val["warnings"])
             continue
         if isinstance(val, dict):
             if val.get("sources"):
                 sources.update(val["sources"])
             if isinstance(val.get("warnings"), list):
                 _add(key, val["warnings"])
+            # 审查修复：fuel_plan 的告警也可能嵌在 plan 内
+            nested = val.get("fuel")
+            if isinstance(nested, dict) and isinstance(nested.get("warnings"), list):
+                _add(key, nested["warnings"])
         elif isinstance(val, list):
             _add(key, val)
 
-    # 审查修复：notams 已接但无 notam_warnings 连线时，"无有效通告"也进决策
+    # 审查修复：notams 已接但无 notam_warnings 连线时，"无有效通告"也进决策与 checklist
     if "notams" in inputs and not notam_ids and "notam_warnings" not in inputs:
         _add("notams", [{"text": "无有效航行通告，请人工确认 NOTAM 状态",
                          "severity": "medium"}])
+        no_valid_notam = True
 
     # 审查修复：告警去重（fuel 告警线与 fuel_plan 内嵌同一份 warnings 同接时）
     seen, dedup = set(), []
@@ -126,7 +137,7 @@ def exec_release(ctx, inputs, params):
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
     highs = [w for w in warnings if w["severity"] == "high"]
     mediums = [w for w in warnings if w["severity"] == "medium"]
-    notam_bad = any(s in ("high", "medium") for s in notam_sevs)
+    notam_bad = any(s in ("high", "medium") for s in notam_sevs) or no_valid_notam
 
     if missing:
         decision, label = "NO-GO", "禁止放行（放行单输入不完整: " + ",".join(missing) + "）"
@@ -167,6 +178,9 @@ def exec_release(ctx, inputs, params):
     ac = flight.get("aircraft") or {}
     attachments = {}
     for icao, m in (weather_dict or {}).items():
+        # 审查修复：跳过 _meta 等非机场键与非字典值，避免写进放行单
+        if icao.startswith("_") or not isinstance(m, dict):
+            continue
         attachments[icao] = {"raw": m.get("raw"), "obs_time": m.get("obs_time"),
                              "source": m.get("source")}
 

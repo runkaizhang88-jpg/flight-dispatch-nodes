@@ -31,7 +31,7 @@
     "runways": [
       {"name": "18L/36R", "length_m": 3400, "surface": "沥青", "ils": "CAT II"},
       {"name": "18R/36L", "length_m": 3300, "surface": "混凝土", "ils": "CAT II",
-       "displaced_threshold_m": 300, "stopway_m": 150}
+       "displaced_threshold_m": 300, "displaced_heading": 360, "stopway_m": 150}
     ]
   },
   {

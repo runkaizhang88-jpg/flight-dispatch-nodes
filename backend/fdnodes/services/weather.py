@@ -261,14 +261,26 @@ def parse_taf(raw: str) -> dict:
                 "clouds": [], "tempo": []}]
     cur = periods[0]
     i = vi + 1
+    skip_prob = False
     while i < len(tokens):
         t = tokens[i].upper().rstrip("=")
+        # 审查修复：PROB 组整体跳过（后续条件不并入主导时段）
+        if skip_prob:
+            if t not in ("FM", "BECMG", "TEMPO") and \
+                    not re.match(r"^(FM|BECMG)\d{6}$", t):
+                i += 1
+                continue
+            skip_prob = False
         mg = re.match(r"^(FM|BECMG)(\d{6})$", t)   # 连写 FMddhhmm
         if mg:
             start = _taf_dt(mg.group(2))
             cur["end"] = start or cur["end"]
             cur = {"start": start or base, "end": None, "vis": None,
                    "wx": [], "clouds": [], "tempo": []}
+            # 审查修复：BECMG/FM 新时段继承前段天气，避免只改风后 vis 变 None
+            cur["vis"] = periods[-1]["vis"]
+            cur["wx"] = list(periods[-1]["wx"])
+            cur["clouds"] = list(periods[-1]["clouds"])
             periods.append(cur)
             i += 1
             continue
@@ -287,12 +299,16 @@ def parse_taf(raw: str) -> dict:
                     cur["end"] = start or cur["end"]
             if t == "TEMPO":
                 # 审查修复：记录 TEMPO 时段 end，供窗口重叠判定
-                cur["tempo"].append({"vis": None, "wx": [],
+                cur["tempo"].append({"vis": None, "wx": [], "clouds": [],
                                      "start": start, "end": tend})
                 i += 2
                 continue
             cur = {"start": start or base, "end": None, "vis": None,
                    "wx": [], "clouds": [], "tempo": []}
+            if t != "FM":   # BECMMG 继承前段天气
+                cur["vis"] = periods[-1]["vis"]
+                cur["wx"] = list(periods[-1]["wx"])
+                cur["clouds"] = list(periods[-1]["clouds"])
             periods.append(cur)
             i += 2
             continue
@@ -304,7 +320,8 @@ def parse_taf(raw: str) -> dict:
         if re.match(r"^\d{3,5}(G\d{2,3})?(KT|MPS)$", t):
             i += 1
             continue
-        if t.startswith("PROB"):      # 概率组暂不计入（教学简化）
+        if t.startswith("PROB"):      # 概率组整体跳过（教学简化）
+            skip_prob = True
             i += 1
             continue
         if t == "P6SM" or t.startswith("P") and t.endswith("SM"):
@@ -362,7 +379,7 @@ def taf_window_assess(taf: dict, start, end) -> dict:
         out["in_window"] = True
         if p.get("vis") is not None:
             out["worst_visibility_m"] = _min(out["worst_visibility_m"], p["vis"])
-        if any("雷暴" in w for w in p.get("wx", [])):
+        if _aerodrome_ts(p.get("wx", [])):
             out["has_ts"] = True
         for c in p.get("clouds", []):
             if c.get("layer") in ("BKN", "OVC") and c.get("base_ft"):
@@ -376,9 +393,18 @@ def taf_window_assess(taf: dict, start, end) -> dict:
                 out["worst_visibility_m"] = _min(out["worst_visibility_m"], tg["vis"])
                 if tg["vis"] < config.DEST_VIS_MED_M:
                     out["tempo_low"].append(tg["vis"])
-            if any("雷暴" in w for w in tg.get("wx", [])):
+            if _aerodrome_ts(tg.get("wx", [])):
                 out["has_ts"] = True
+            # 审查修复：TEMPO 云底也参与最低云高评估
+            for c in tg.get("clouds", []):
+                if c.get("layer") in ("BKN", "OVC") and c.get("base_ft"):
+                    out["min_ceiling_ft"] = _min(out["min_ceiling_ft"], c["base_ft"])
     return out
+
+
+def _aerodrome_ts(wx_list):
+    """本场雷暴（VCTS 近场雷暴不算，与 minima 的 VCTS=medium 一致）。"""
+    return any("雷暴" in w and "近场" not in w for w in (wx_list or []))
 
 
 def _cached(key):

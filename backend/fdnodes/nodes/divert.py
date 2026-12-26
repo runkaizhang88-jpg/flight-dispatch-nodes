@@ -4,7 +4,7 @@ from .. import config
 from ..engine.registry import NodeDef, Socket, register
 from ..services import minima
 from ..services.weather import fetch_metar
-from .common import haversine_nm
+from .common import haversine_nm, pick_alternate
 
 
 def exec_divert(ctx, inputs, params):
@@ -35,6 +35,12 @@ def exec_divert(ctx, inputs, params):
         if a in (flight["dep"]["icao"], flight["dest"]["icao"]):
             continue
         cand.append(a)
+    # 审查修复：估算航路 alternates_dest 为空时回退到库内最近机场，
+    # 与 fuel/weather 的自动选场保持一致，不再直接 NO-FEASIBLE-ALT
+    if not cand:
+        fb = pick_alternate(ctx, flight, route, None)
+        if fb:
+            cand.append(fb["icao"])
 
     alt_report, feasible_alts = [], []
     for icao in cand:
@@ -57,13 +63,14 @@ def exec_divert(ctx, inputs, params):
             score -= 20
         # 审查修复：备降场天气低于最低标准 → 不可行（不只看油量）
         mw = minima.check_alternate(p, icao, ap)
-        if any(x["severity"] == "high" for x in mw):
+        minima_ok = not any(x["severity"] == "high" for x in mw)
+        if not minima_ok:
             score = -100
         # 需油：当前位置→备降场，含复飞/进近相因子与复飞油
         dist = haversine_nm({"lat": pos["lat"], "lon": pos["lon"]}, ap)
         required = dist / cruise * ff * config.ALT_PHASE_FACTOR \
             + ac.get("go_around_kg", 0) + reserve
-        feasible = remaining >= required
+        feasible = (remaining >= required) and minima_ok
         if feasible:
             feasible_alts.append((score, icao))
         alt_report.append({"icao": icao, "source": m["source"],
@@ -78,7 +85,8 @@ def exec_divert(ctx, inputs, params):
     if remaining < reserve + contingency:
         reasons.append(f"剩余油量 {remaining}kg 低于储备+应急线")
     # 审查修复：CONTINUE 也须校验余油够继续飞到目的地+储备
-    fuel_to_dest = watch.get("dist_to_dest_nm", 0) / cruise * ff
+    fuel_to_dest = watch.get("dist_to_dest_nm", 0) / cruise * ff \
+        * watch.get("wind_factor", 1.0)
     if not reasons and remaining < fuel_to_dest + reserve:
         reasons.append(f"剩余油量 {remaining}kg 不足以继续飞到目的地+储备"
                        f"({fuel_to_dest + reserve:.0f}kg)")
