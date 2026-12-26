@@ -22,9 +22,11 @@ def exec_weight_balance(ctx, inputs, params):
     oew = ac["oew_kg"] + float(params.get("crew_ops_kg", 900))
     traffic = flight["pax"] * PAX_KG + flight["cargo_kg"]
     zfw = oew + traffic
-    fuel_kg = plan.get("total_kg", 0)
+    # 审查修复：起飞重量应扣除开车前消耗的滑行油（total 含 taxi 是停机坪重量）
+    taxi_kg = plan.get("taxi_kg", 0)
+    fuel_kg = max(0.0, plan.get("total_kg", 0) - taxi_kg)   # 起飞时存油
     tow = zfw + fuel_kg
-    burn = plan.get("taxi_kg", 0) + plan.get("trip_kg", 0)
+    burn = plan.get("trip_kg", 0)
     est_ldw = tow - burn
 
     warnings = []

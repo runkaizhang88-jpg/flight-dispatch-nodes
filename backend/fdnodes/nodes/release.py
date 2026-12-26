@@ -144,6 +144,7 @@ def exec_release(ctx, inputs, params):
     strict = str(params.get("strict", "否")) in ("是", "yes", "true", "True")
     highs = [w for w in warnings if w["severity"] == "high"]
     mediums = [w for w in warnings if w["severity"] == "medium"]
+    notam_high = any(s == "high" for s in notam_sevs)
     notam_bad = any(s in ("high", "medium") for s in notam_sevs) or no_valid_notam
 
     if missing:
@@ -152,6 +153,9 @@ def exec_release(ctx, inputs, params):
         decision, label = "NO-GO", "禁止放行（存在 high 级告警）"
     elif strict and warnings:
         decision, label = "NO-GO", "禁止放行（严格模式：存在任何告警）"
+    # 审查修复：high 级 NOTAM 直接 NO-GO，不依赖是否额外接 notam_warnings 线
+    elif notam_high:
+        decision, label = "NO-GO", "禁止放行（存在 high 级 NOTAM）"
     elif mediums or notam_bad:
         decision, label = "CAUTION", "谨慎放行（附告警清单）"
     else:
@@ -228,10 +232,12 @@ def exec_release(ctx, inputs, params):
             "flight_date": flight.get("flight_date"),
             "departure": flight.get("dep", {}).get("icao") if flight.get("dep") else None,
             "destination": flight.get("dest", {}).get("icao") if flight.get("dest") else None,
-            # 审查修复：备降场与气象节点选定值保持一致（单一来源），不再各说各话
-            "alternate": (wx_full.get("alternate_icao") if isinstance(wx_full, dict)
-                          else None) or flight.get("alternate") \
-                or (alts[0] if alts else None),
+            # 审查修复：优先用燃油计划实际计油的备降场，保证放行单与油量明细对应
+            "alternate": (plan.get("alternate_icao") if isinstance(plan, dict)
+                          else None) \
+                or (wx_full.get("alternate_icao") if isinstance(wx_full, dict)
+                    else None) \
+                or flight.get("alternate") or (alts[0] if alts else None),
             "route": {"segments": route.get("segments"),
                       "distance_nm": route.get("distance_nm"),
                       "cruise_fl": route.get("cruise_fl"),

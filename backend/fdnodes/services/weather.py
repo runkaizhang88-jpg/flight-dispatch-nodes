@@ -54,9 +54,17 @@ _WX_RE = re.compile(
     r"^([-+]?)(MI|BC|PR|DR|BL|SH|TS|VC|FZ)?"
     r"(RA|DZ|SN|SG|IC|PL|GR|GS|FG|BR|HZ|FU|SA|DU|PO|SQ|FC|SS|TS)?$")
 
+# 审查修复：多描述符组合码（此前 _WX_RE 只匹配单现象，SHRASN/VCSH 被丢弃）
+_COMPOUND_WX = {
+    "SHRASN": "阵性雨夹雪", "SNRA": "雨夹雪",
+    "VCSH": "近场阵性降水", "VCTS": "近场雷暴",
+}
+
 
 def translate_wx(code: str) -> str:
     """把天气现象代码翻译成中文描述，如 +TSRA → 强雷暴，-SHRA → 弱阵性雨。"""
+    if code in _COMPOUND_WX:
+        return _COMPOUND_WX[code]
     m = _WX_RE.match(code)
     if not m:
         return ""
@@ -75,6 +83,8 @@ def translate_wx(code: str) -> str:
 def _is_wx_token(t: str) -> bool:
     if not t or t in ("NOSIG", "TEMPO", "BECMG", "CAVOK"):
         return False
+    if t in _COMPOUND_WX:
+        return True
     if not _WX_RE.match(t):
         return False
     return any(ch.isalpha() and ch.isupper() for ch in t)
@@ -118,7 +128,7 @@ def parse_metar(raw: str) -> dict:
         if m and 100 <= int(t) <= 9999:
             out["visibility_m"] = 10000 if t == "9999" else int(t)
             break
-        ms = re.match(r"^M?(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
+        ms = re.match(r"^[MP]?(\d+/\d+|\d+(?:\.\d+)?)SM$", t)
         if ms:
             v = ms.group(1)
             sm = (int(v.split("/")[0]) / int(v.split("/")[1])) if "/" in v else float(v)
@@ -264,10 +274,10 @@ def parse_taf(raw: str) -> dict:
     skip_prob = False
     while i < len(tokens):
         t = tokens[i].upper().rstrip("=")
-        # 审查修复：PROB 组整体跳过（后续条件不并入主导时段）
+        # 审查修复：PROB 组整体跳过（后续条件不并入主导时段）。
+        # PROB30 TEMPO ... 属概率性预报，TEMPO 组也一并跳过，只在新 FM/BECMG 停止。
         if skip_prob:
-            if t not in ("FM", "BECMG", "TEMPO") and \
-                    not re.match(r"^(FM|BECMG)\d{6}$", t):
+            if not re.match(r"^(FM|BECMG)(\d{6})?$", t):
                 i += 1
                 continue
             skip_prob = False

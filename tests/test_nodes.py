@@ -638,3 +638,38 @@ def test_divert_rejects_below_minima_alternate(monkeypatch):
     rep = out["divert"]
     zspd = [a for a in rep["alternates"] if a["icao"] == "ZSPD"][0]
     assert zspd["feasible"] is False
+
+
+def test_missing_visibility_flags_incomplete():
+    """R12-1：能见度缺失不再当作无风险，标记数据不完整。"""
+    from fdnodes.services.minima import check_approach
+    w = check_approach({"visibility_m": None, "wx": []}, "ZSSS", "CAT I")
+    assert any("数据不完整" in x["text"] for x in w)
+
+
+def test_p6sm_and_compound_wx_parsed():
+    """R12-5：P6SM 与组合码 SHRASN/VCSH 可解析。"""
+    from fdnodes.services.weather import parse_metar, translate_wx
+    p = parse_metar("ZBAA 250300Z 30005KT P6SM FEW040 10/00 Q1020 NOSIG")
+    assert p["visibility_m"] is not None
+    assert translate_wx("SHRASN") and translate_wx("VCSH")
+
+
+def test_release_high_notam_nogo():
+    """R12-4：high 级 NOTAM 直接 NO-GO（不依赖 notam_warnings 连线）。"""
+    from fdnodes.nodes.release import exec_release
+    ctx = ExecutionContext()
+    ap = ctx.data
+    flight = {"callsign": "TE", "dep": ap.airport("ZBAA"),
+              "dest": ap.airport("ZSSS"), "aircraft": ap.aircraft("B737-800"),
+              "pax": 150, "cargo_kg": 0, "alternate": ""}
+    out = exec_release(ctx, {
+        "flight": flight, "route": {"route": {"distance_nm": 600,
+                           "alternates_dest": []}},
+        "fuel_plan": {"fuel": {"total_kg": 5000, "warnings": []}},
+        "weights": {"weights": {"tow_kg": 60000, "warnings": []}},
+        "analysis": {"analysis": {"warnings": []}},
+        "wx_full": {"weather": {}, "sources": {}, "warnings": []},
+        "notams": [{"id": "X1", "severity": "high", "impact": "ILS 关闭"}],
+    }, {})
+    assert out["report"]["decision"] == "NO-GO"

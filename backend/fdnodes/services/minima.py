@@ -17,9 +17,14 @@ from .. import config
 
 
 def _vis_warnings(vis, icao, phase, low_m, med_m, high_m):
-    """能见度分级替代校核（明确标注为替代标准，不冒充 RVR）。"""
+    """能见度分级替代校核（明确标注为替代标准，不冒充 RVR）。
+
+    审查修复：能见度缺失(None)不再当作"无风险"，而是标记"数据不完整"。
+    """
     w = []
     if vis is None:
+        w.append({"text": f"{icao} {phase} 能见度数据缺失，最低标准无法校核（数据不完整）",
+                  "severity": "medium"})
         return w
     if vis < high_m:
         w.append({"text": f"{icao} {phase} 能见度 {vis}m 低于参考 RVR "
