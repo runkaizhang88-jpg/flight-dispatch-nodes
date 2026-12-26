@@ -78,4 +78,5 @@ register(NodeDef(
              Socket("ils_affected", "ILS受影响机场", "list")],
     widgets=[],
     execute=exec_notam,
+    cacheable=False,   # 时间窗依赖，不缓存
 ))

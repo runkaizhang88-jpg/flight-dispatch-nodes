@@ -31,18 +31,16 @@ def exec_fuel(ctx, inputs, params):
     taxi = float(ac.get("taxi_kg", 120)) if _taxi in (None, "") else float(_taxi)
 
     cw = params.get("cruise_wind_kt")
-    trip_h = dist_nm / cruise
+    # 审查修复：与气象 ETA 共用 performance.ground_time 同一公式，消除两套口径
+    trip_h, gs, clamped = perf.ground_time(dist_nm, cruise,
+                                           float(cw) if cw not in (None, "", 0)
+                                           else 0.0)
     if cw not in (None, "", 0):
         cw = float(cw)
-        # 审查修复：用正确公式 gs=v−cw、时间=dist/gs（此前 1+cw/v 线性近似偏低）；
-        # 过大风不再静默钳制，显式告警
-        gs = cruise - cw
-        if gs < cruise * 0.6:
+        if clamped:
             warnings.append({"text": f"巡航风 {cw:+.0f}kt 过大，地速模型钳制，结果仅供参考",
                              "severity": "medium"})
-            gs = cruise * 0.6
         wind_factor = cruise / gs
-        trip_h = dist_nm / gs
         wind_note = f", 巡航风修正 ×{wind_factor:.2f}(gs={gs:.0f}kt)"
     else:
         wind_factor = 1.0

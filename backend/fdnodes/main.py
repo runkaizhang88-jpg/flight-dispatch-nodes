@@ -19,10 +19,10 @@ import time
 from pathlib import Path
 
 import anyio
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from fdnodes import config
 from fdnodes import nodes  # noqa: F401  导入即注册全部节点
@@ -44,13 +44,30 @@ app = FastAPI(title="FlightDispatch Nodes", version="1.9.0",
 _ctx = ExecutionContext()
 
 
+def _require_token(x_api_token: str = Header(default="")):
+    """变更类接口鉴权：设置 FD_API_TOKEN 后，保存/删除模板须带 X-API-Token。"""
+    if config.API_TOKEN and x_api_token != config.API_TOKEN:
+        raise HTTPException(401, "缺少或错误的 X-API-Token，拒绝变更操作")
+
+
 # ---------------- 请求模型 ----------------
+_NODE_ID_SAFE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
 class NodeIn(BaseModel):
     id: str
     type: str
     x: float = 0
     y: float = 0
     params: dict = Field(default_factory=dict)
+
+    # 审查修复：节点 ID 白名单校验，阻断存储型 XSS（恶意 ID 注入前端 innerHTML）
+    @field_validator("id")
+    @classmethod
+    def _safe_id(cls, v: str) -> str:
+        if not _NODE_ID_SAFE.match(v or ""):
+            raise ValueError("节点 ID 只允许字母/数字/下划线/连字符(≤32)")
+        return v
 
 
 class EdgeIn(BaseModel):
@@ -172,7 +189,7 @@ def list_workflows():
     return sorted(p.stem for p in config.WORKFLOW_DIR.glob("*.json"))
 
 
-@app.post("/api/workflows")
+@app.post("/api/workflows", dependencies=[Depends(_require_token)])
 def save_workflow(req: RunRequest):
     g = req.graph
     if not g.name:
@@ -197,7 +214,7 @@ def get_workflow(name: str):
     return json.loads(p.read_text(encoding="utf-8"))
 
 
-@app.delete("/api/workflows/{name}")
+@app.delete("/api/workflows/{name}", dependencies=[Depends(_require_token)])
 def delete_workflow(name: str):
     p = _wf_path(name)
     if p.exists():

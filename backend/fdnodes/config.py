@@ -79,5 +79,9 @@ TZ_OFFSET_H = float(os.getenv("FD_TZ_OFFSET_H", "8"))
 RULE_VERSION = os.getenv("FD_RULE_VERSION", "ccar121-edu-1.14")
 DATA_VERSION = os.getenv("FD_DATA_VERSION", "local-json-2026-12")
 
+# 变更类接口（模板保存/删除）鉴权令牌；空=仅本机开发不鉴权。
+# 暴露到局域网/公网前应设置 FD_API_TOKEN。
+API_TOKEN = os.getenv("FD_API_TOKEN", "")
+
 WORKFLOW_DIR = Path(os.getenv("FD_WORKFLOWS", str(BASE_DIR / "workflows")))
 FRONTEND_DIR = Path(os.getenv("FD_FRONTEND", str(BASE_DIR / "frontend")))

@@ -26,6 +26,19 @@ RESERVE_WEIGHT_TABLE = [
 ]
 
 
+def ground_time(dist_nm: float, cruise_kt: float, cw_kt: float = 0.0,
+                clamp: float = 0.6) -> tuple:
+    """地速与航程时间（ETA 与油量共用同一公式，避免两套口径）。
+
+    gs = v − cw（顶风为正）；过大风钳制到 clamp*v 并应由调用方告警。
+    """
+    gs = cruise_kt - cw_kt
+    clamped = gs < cruise_kt * clamp
+    if clamped:
+        gs = cruise_kt * clamp
+    return dist_nm / gs, gs, clamped
+
+
 def reserve_weight_factor(ldw_ratio: float) -> float:
     """按落地重量/MLW 查表得储备流量修正（阶梯插值，单调不减）。"""
     f = RESERVE_WEIGHT_TABLE[0][1]

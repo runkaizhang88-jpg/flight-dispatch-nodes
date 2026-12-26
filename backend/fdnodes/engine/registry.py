@@ -40,13 +40,20 @@ class NodeDef:
     widgets: list              # list[Widget]
     execute: Optional[Callable] = None   # fn(ctx, inputs, params) -> dict
     description: str = ""
+    # 审查修复：有外部副作用/时间依赖的节点（气象抓取、NOTAM、放行单）不参与
+    # 节点结果缓存，避免旧气象/旧放行单被重复使用。
+    cacheable: bool = True
 
 
 _REGISTRY: dict[str, NodeDef] = {}
 
 
 def register(defn: NodeDef) -> NodeDef:
-    """注册一个节点类型。重复注册同名类型会覆盖（便于开发调试）。"""
+    """注册一个节点类型。重复注册同名类型会覆盖并告警（防静默覆盖）。"""
+    if defn.type in _REGISTRY:
+        import logging
+        logging.getLogger("fdnodes.registry").warning(
+            "节点类型重复注册被覆盖: %s", defn.type)
     _REGISTRY[defn.type] = defn
     return defn
 

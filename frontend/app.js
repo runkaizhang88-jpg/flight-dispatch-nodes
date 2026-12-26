@@ -172,9 +172,9 @@ function renderNodes() {
     for (let i = 0; i < rows; i++) {
       const ins = def.inputs[i], outs = def.outputs[i];
       html += `<div class="socket-row in">`;
-      if (ins) html += `<span class="port in" data-node="${node.id}" data-socket="${ins.id}" data-kind="in" title="${esc(ins.desc || ins.name)}"></span>${esc(ins.name)}`;
+      if (ins) html += `<span class="port in" data-node="${esc(node.id)}" data-socket="${esc(ins.id)}" data-kind="in" title="${esc(ins.desc || ins.name)}"></span>${esc(ins.name)}`;
       html += `</div><div class="socket-row out" style="position:absolute;left:0;right:0;top:${BODY_PAD + i * ROW_H}px">`;
-      if (outs) html += `${esc(outs.name)}<span class="port out" data-node="${node.id}" data-socket="${outs.id}" data-kind="out"></span>`;
+      if (outs) html += `${esc(outs.name)}<span class="port out" data-node="${esc(node.id)}" data-socket="${esc(outs.id)}" data-kind="out"></span>`;
       html += `</div>`;
     }
     html += `</div>`;

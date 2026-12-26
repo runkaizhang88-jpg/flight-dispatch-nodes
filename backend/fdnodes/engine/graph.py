@@ -190,11 +190,16 @@ class WorkflowGraph:
                 params = dict(node.get("params") or {})
                 for w in ndef.widgets:
                     params.setdefault(w.id, w.default)
-                # Step 3：节点结果缓存键 = (类型, 参数, 上游哈希)
-                ckey = _hash_obj({"t": node["type"], "p": params,
-                                  "u": sorted(up_hashes)})
+                # Step 3：节点结果缓存键 = (数据版本, 类型, 参数, 上游哈希)。
+                # 审查修复：有副作用/时间依赖的节点（cacheable=False）不参与缓存，
+                # 避免旧气象/旧放行单被重复使用。
+                from .. import config as _cfg
+                cacheable = getattr(ndef, "cacheable", True)
+                ckey = _hash_obj({"d": _cfg.DATA_VERSION, "t": node["type"],
+                                  "p": params, "u": sorted(up_hashes)}) \
+                    if cacheable else None
                 t0 = time.perf_counter()
-                if ckey in ctx.cache:
+                if ckey is not None and ckey in ctx.cache:
                     res.outputs = ctx.cache[ckey]
                     res.logs = [f"[{ndef.title}] 缓存命中（输入未变，跳过重算）"]
                     res.status = "ok"
@@ -208,7 +213,8 @@ class WorkflowGraph:
                     res.logs = list(res.outputs.pop("logs", None) or [])
                     res.logs.append(f"[{ndef.title}] 执行完成")
                     res.status = "ok"
-                    ctx.cache[ckey] = res.outputs
+                    if ckey is not None:
+                        ctx.cache[ckey] = res.outputs
                 except Exception as exc:  # noqa: BLE001
                     res.status = "error"
                     res.error = f"{type(exc).__name__}: {exc}"

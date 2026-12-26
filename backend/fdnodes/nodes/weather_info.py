@@ -98,18 +98,17 @@ def exec_weather(ctx, inputs, params):
                                                force_cat1=alt_degraded)
 
     # ETA 时间轴
-    # 审查修复：ETA 与燃油/监控同口径，乘巡航风修正因子
-    cw_w = params.get("cruise_wind_kt")
-    wf_w = 1.0
-    if cw_w not in (None, "", 0):
-        wf_w = 1 + max(-0.15, min(0.15, float(cw_w) /
-                                  flight["aircraft"]["cruise_speed_kt"]))
+    # 审查修复：与燃油共用 performance.ground_time 同一公式（gs=v−cw），
+    # 不再用线性 15% 截断，消除 ETA 与航程油两套口径。
+    from ..services import performance as perf
+    cw_w = float(params.get("cruise_wind_kt") or 0)
     eta_utc = flight.get("std_utc")
     if eta_utc and route.get("distance_nm"):
         ac = flight["aircraft"]
-        trip_h = route["distance_nm"] / ac["cruise_speed_kt"] * wf_w
+        trip_h, gs, clamped = perf.ground_time(
+            route["distance_nm"], ac["cruise_speed_kt"], cw_w)
         eta_utc = eta_utc + timedelta(hours=trip_h)
-        eta_note = "ETA 按 STD+航程时间(含风修正)计算"
+        eta_note = "ETA 按 STD+航程时间(gs=v−cw, 与燃油同口径)计算"
     else:
         eta_utc = datetime.now(timezone.utc)
         eta_note = "无 STD/航路数据，ETA 退化为当前时刻"
@@ -208,4 +207,5 @@ register(NodeDef(
     widgets=[Widget("cruise_wind_kt", "巡航顶风分量 kt(空=不修正, ETA同口径)",
                     "number", None)],
     execute=exec_weather,
+    cacheable=False,   # 网络+时间依赖，不缓存
 ))

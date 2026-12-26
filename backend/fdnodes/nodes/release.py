@@ -287,23 +287,24 @@ def exec_release(ctx, inputs, params):
     report["record_hash"] = hashlib.sha256(
         json.dumps(report, sort_keys=True, default=str,
                    ensure_ascii=False).encode()).hexdigest()[:16]
-    # 审查修复：放行单落盘审计（执行编号+决策+时间+哈希），不再只随响应返回
+    # 审查修复：审计落盘保存"完整放行单"（含气象原文/油量/输入快照），
+    # 写失败不再静默吞掉，显式告警让用户知晓。
+    audit_warning = ""
     try:
         audit_dir = config.WORKFLOW_DIR
         audit_dir.mkdir(parents=True, exist_ok=True)
+        full = dict(report)
+        full["weather_attachments"] = attachments
         with open(audit_dir / "release_audit.jsonl", "a", encoding="utf-8") as f:
-            f.write(json.dumps({"exec_id": report["exec_id"],
-                                "run_id": report["run_id"],
-                                "record_hash": report["record_hash"],
-                                "decision": decision,
-                                "flight_no": flight.get("callsign"),
-                                "generated_at": report["generated_at"]},
-                               ensure_ascii=False) + "\n")
-    except OSError:
-        pass
-    return {"report": report,
-            "logs": [f"放行决策: {decision}（{len(highs)} high / "
-                     f"{len(mediums)} medium），{len(warnings)} 条告警"]}
+            f.write(json.dumps(full, ensure_ascii=False, default=str) + "\n")
+    except OSError as exc:
+        audit_warning = f"审计落盘失败（{exc}），放行单未归档，请检查磁盘/权限"
+        report["audit_warning"] = audit_warning
+    logs = [f"放行决策: {decision}（{len(highs)} high / "
+            f"{len(mediums)} medium），{len(warnings)} 条告警"]
+    if audit_warning:
+        logs.append(audit_warning)
+    return {"report": report, "logs": logs}
 
 
 register(NodeDef(
@@ -325,4 +326,5 @@ register(NodeDef(
              Widget("dispatcher_license", "签派员执照号", "str", ""),
              Widget("captain_license", "机长执照号", "str", "")],
     execute=exec_release,
+    cacheable=False,   # 含 run_id/时间/审计副作用，不缓存
 ))

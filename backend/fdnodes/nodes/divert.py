@@ -88,8 +88,12 @@ def exec_divert(ctx, inputs, params):
     # 与 flight_watch 的 MINIMUM FUEL 同口径（备降油+储备），
     # 避免"watch 报 MINIMUM FUEL 但 divert 仍 CONTINUE"的矛盾
     alt_fuel = watch.get("alternate_fuel_kg", 0)
-    if remaining < alt_fuel + reserve:
-        reasons.append(f"剩余油量 {remaining}kg 低于备降油+储备 "
+    # 审查修复：与 flight_watch 完全同判据——用"预计落地剩油"(est_landing_fuel_kg)，
+    # 而非当前剩油，避免"watch 报 MINIMUM FUEL 但 divert 仍 CONTINUE"。
+    est_ld = watch.get("est_landing_fuel_kg")
+    est_ld = remaining if est_ld is None else est_ld
+    if est_ld < alt_fuel + reserve:
+        reasons.append(f"预计落地剩油 {est_ld}kg 低于备降油+储备 "
                        f"{alt_fuel + reserve}kg（MINIMUM FUEL）")
     # 审查修复：CONTINUE 也须校验余油够继续飞到目的地+储备
     fuel_to_dest = watch.get("dist_to_dest_nm", 0) / cruise * ff \
